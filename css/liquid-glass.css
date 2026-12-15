@@ -1,4 +1,4 @@
-/* 2026 Liquid Glass UI - Theme: Sahyadri Crystal */
+/* 2026 Liquid Glass UI - Theme: Sahyadri Crystal (Option A: Fully Editable DOCX Studio) */
 :root {
   --bg-deep: #090d16;
   --glass-bg: rgba(255, 255, 255, 0.06);
@@ -6,6 +6,7 @@
   --glass-blur: blur(24px) saturate(160%);
   --accent-teal: #2dd4bf;
   --accent-indigo: #818cf8;
+  --accent-amber: #fbbf24;
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --pill-shadow: 0 12px 40px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
@@ -44,7 +45,7 @@ body {
   top: 14px;
   z-index: 50;
   margin: 14px auto 0;
-  width: min(1320px, calc(100% - 28px));
+  width: min(1360px, calc(100% - 28px));
   padding: 10px 20px;
   border-radius: 999px;
   background: var(--glass-bg);
@@ -64,7 +65,7 @@ body {
   align-items: center;
   gap: 10px;
   font-weight: 700;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   letter-spacing: 0.3px;
 }
 
@@ -76,11 +77,14 @@ body {
   box-shadow: 0 0 12px var(--accent-teal);
 }
 
-.controls-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.mode-pill {
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.32);
+  font-weight: 600;
 }
 
 .dpi-switcher {
@@ -88,14 +92,14 @@ body {
   align-items: center;
   gap: 6px;
   background: rgba(0, 0, 0, 0.28);
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
 
-.dpi-switcher select, .mini-select {
+.dpi-switcher select {
   background: transparent;
   color: var(--text-primary);
   border: none;
@@ -104,15 +108,7 @@ body {
   cursor: pointer;
 }
 
-.mini-select {
-  background: rgba(0, 0, 0, 0.28);
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.76rem;
-}
-
-.dpi-switcher select option, .mini-select option {
+.dpi-switcher select option {
   background: #0f172a;
   color: #f8fafc;
 }
@@ -127,10 +123,10 @@ body {
 }
 
 .workspace {
-  width: min(1320px, calc(100% - 28px));
+  width: min(1360px, calc(100% - 28px));
   margin: 18px auto 96px;
   display: grid;
-  grid-template-columns: 360px 1fr;
+  grid-template-columns: 350px 1fr;
   gap: 18px;
   flex: 1;
 }
@@ -151,13 +147,13 @@ body {
   box-shadow: var(--pill-shadow);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .dropzone {
   border: 1.5px dashed rgba(45, 212, 191, 0.45);
   border-radius: 20px;
-  padding: 24px 16px;
+  padding: 22px 16px;
   text-align: center;
   cursor: pointer;
   transition: all 0.25s ease;
@@ -180,18 +176,22 @@ body {
   color: var(--text-secondary);
 }
 
-.panel-options {
+.option-toggles {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.toggle-row {
-  font-size: 0.76rem;
+.option-toggles label {
+  font-size: 0.78rem;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   cursor: pointer;
 }
 
@@ -199,7 +199,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 440px;
+  max-height: 400px;
   overflow-y: auto;
 }
 
@@ -224,26 +224,6 @@ body {
   font-size: 0.86rem;
   font-weight: 600;
   margin-bottom: 6px;
-}
-
-.remove-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: none;
-  color: var(--text-secondary);
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  font-size: 0.9rem;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.remove-btn:hover {
-  background: rgba(239, 68, 68, 0.25);
-  color: #fca5a5;
 }
 
 .progress-track {
@@ -281,6 +261,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .mini-btn {
@@ -297,11 +278,50 @@ body {
   background: rgba(255, 255, 255, 0.16);
 }
 
+/* Layout Comparison & Fidelity Report Bar */
+.layout-report-bar {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(129, 140, 248, 0.25);
+  border-radius: 16px;
+  padding: 10px 14px;
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.report-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+}
+
+.report-chip.warn {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+
+.report-warnings {
+  color: #fde68a;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
 .split-canvas-editor {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-  min-height: 460px;
+  min-height: 440px;
 }
 
 @media (max-width: 768px) {
@@ -339,13 +359,13 @@ body {
 #ocrTextEditor {
   width: 100%;
   flex: 1;
-  min-height: 420px;
+  min-height: 400px;
   background: transparent;
   border: none;
   outline: none;
   color: var(--text-primary);
   font-family: 'Noto Sans Devanagari', sans-serif;
-  font-size: 1.02rem;
+  font-size: 1rem;
   line-height: 1.75;
   resize: vertical;
 }
@@ -358,7 +378,7 @@ body {
   z-index: 60;
   padding: 8px 14px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.82);
+  background: rgba(15, 23, 42, 0.84);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -375,7 +395,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
-  padding: 9px 14px;
+  padding: 9px 15px;
   border-radius: 999px;
   font-size: 0.82rem;
   font-weight: 600;
