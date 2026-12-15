@@ -1,6 +1,6 @@
 /**
  * app.js
- * Pure Client-Side Orchestrator for VISION ADX • Marathi OCR Studio (GitHub Pages Ready)
+ * Superfast Parallel Client-Side Orchestrator for VISION ADX • Marathi OCR Studio
  */
 
 const state = {
@@ -20,9 +20,12 @@ const pageStats = document.getElementById("pageStats");
 const pageIndicator = document.getElementById("pageIndicator");
 const pagePreviewImg = document.getElementById("pagePreviewImg");
 const ocrTextEditor = document.getElementById("ocrTextEditor");
-const binarizeToggle = document.getElementById("binarizeToggle");
 const dpiSelect = document.getElementById("dpiSelect");
 const dpiLabel = document.getElementById("dpiLabel");
+const langSelect = document.getElementById("langSelect");
+const preprocessSelect = document.getElementById("preprocessSelect");
+const fastPathToggle = document.getElementById("fastPathToggle");
+const auditBadge = document.getElementById("auditBadge");
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -55,8 +58,8 @@ fileInput.addEventListener("change", (e) => {
 async function handleFiles(fileList) {
   const files = Array.from(fileList);
   for (const file of files) {
-    if (state.queue.length >= 5) {
-      alert("एका वेळी कमाल ५ फाईल्स रांगेत ठेवता येतात.");
+    if (state.queue.length >= 10) {
+      alert("एका वेळी कमाल १० फाईल्स रांगेत ठेवता येतात.");
       break;
     }
     const id = "job_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
@@ -67,7 +70,8 @@ async function handleFiles(fileList) {
       status: "queued",
       totalPages: 0,
       donePages: 0,
-      pages: []
+      pages: [],
+      speedText: ""
     };
     state.queue.push(item);
     if (!state.activeItemId) {
@@ -90,61 +94,164 @@ async function processQueue() {
   nextItem.status = "processing";
   renderQueue();
 
+  const jobStartTime = performance.now();
+
   try {
     if (!nextItem.docHandle) {
       globalStatus.textContent = `${nextItem.name} उघडत आहे...`;
       nextItem.docHandle = await window.PDFSlicer.openDocument(nextItem.file);
       nextItem.totalPages = nextItem.docHandle.numPages;
+      renderQueue();
     }
 
     const scale = parseFloat(dpiSelect.value) || 2.6;
+    const lang = langSelect.value || "mar+eng";
+    const preprocessMode = preprocessSelect.value || "otsu";
+    const useFastPath = fastPathToggle.checked;
+    const batchSize = window.LocalOCREngine.poolSize || 2;
 
-    for (let p = nextItem.donePages + 1; p <= nextItem.totalPages; p++) {
+    let currentPage = nextItem.donePages + 1;
+
+    while (currentPage <= nextItem.totalPages) {
       if (state.isPaused) {
         state.isProcessing = false;
         globalStatus.textContent = "प्रोसेसिंग थांबवले (Paused)";
         return;
       }
 
-      globalStatus.textContent = `${nextItem.name} • पेज ${p}/${nextItem.totalPages} इमेज रेंडर होत आहे...`;
-
-      const rendered = await window.PDFSlicer.renderPageToImage(nextItem.docHandle, p, {
-        scale,
-        binarize: binarizeToggle.checked
-      });
-
-      let pageText = "";
-      let confidence = 100;
-
-      if (!rendered.isBlank) {
-        const res = await window.LocalOCREngine.recognizePage(rendered.ocrDataUrl, (msg) => {
-          globalStatus.textContent = `${nextItem.name} • पेज ${p}/${nextItem.totalPages} (${msg})`;
-        });
-        pageText = res.text;
-        confidence = res.confidence;
+      const batchEnd = Math.min(nextItem.totalPages, currentPage + batchSize - 1);
+      const batchPages = [];
+      for (let p = currentPage; p <= batchEnd; p++) {
+        batchPages.push(p);
       }
 
-      const cleanedText = window.MarathiAudit.clean(pageText);
+      globalStatus.textContent = `${nextItem.name} • पेज ${currentPage}–${batchEnd}/${nextItem.totalPages} (${batchSize}x पॅरलल)...`;
 
-      nextItem.pages.push({
-        pageNum: p,
-        previewUrl: rendered.previewDataUrl,
-        text: cleanedText,
-        confidence
-      });
+      // Step 1: Prepare batch (Fast Unicode check + Render/Binarize)
+      const prepared = [];
+      let needsOCR = false;
 
-      nextItem.donePages = p;
+      for (const p of batchPages) {
+        if (state.isPaused) break;
+
+        let unicodeText = null;
+        if (useFastPath && nextItem.docHandle.type === "pdf") {
+          unicodeText = await window.PDFSlicer.tryExtractCleanUnicode(nextItem.docHandle.pdfDoc, p);
+        }
+
+        if (unicodeText !== null) {
+          const rendered = await window.PDFSlicer.renderPageToImage(nextItem.docHandle, p, {
+            scale,
+            fastPreviewOnly: true
+          });
+          prepared.push({
+            pageNum: p,
+            previewUrl: rendered.previewUrl,
+            unicodeText,
+            isBlank: false,
+            ocrBlob: null
+          });
+        } else {
+          const rendered = await window.PDFSlicer.renderPageToImage(nextItem.docHandle, p, {
+            scale,
+            preprocessMode
+          });
+          if (!rendered.isBlank) needsOCR = true;
+          prepared.push({
+            pageNum: p,
+            previewUrl: rendered.previewUrl,
+            unicodeText: null,
+            isBlank: rendered.isBlank,
+            ocrBlob: rendered.ocrBlob
+          });
+        }
+      }
+
+      if (state.isPaused) {
+        state.isProcessing = false;
+        globalStatus.textContent = "प्रोसेसिंग थांबवले (Paused)";
+        return;
+      }
+
+      // Step 2: Init worker pool once if any page in batch needs OCR
+      if (needsOCR) {
+        await window.LocalOCREngine.init(lang, (msg) => {
+          globalStatus.textContent = msg;
+        });
+      }
+
+      // Step 3: Run OCR across all workers in parallel
+      const results = await Promise.all(
+        prepared.map(async (entry) => {
+          try {
+            if (entry.unicodeText !== null) {
+              return {
+                pageNum: entry.pageNum,
+                previewUrl: entry.previewUrl,
+                text: window.MarathiAudit.clean(entry.unicodeText),
+                confidence: 100,
+                method: "Unicode Fast-Path"
+              };
+            }
+            if (entry.isBlank || !entry.ocrBlob) {
+              return {
+                pageNum: entry.pageNum,
+                previewUrl: entry.previewUrl,
+                text: "",
+                confidence: 100,
+                method: "Blank Page"
+              };
+            }
+            const res = await window.LocalOCREngine.recognizePage(entry.ocrBlob, lang);
+            entry.ocrBlob = null; // Free Blob immediately
+            return {
+              pageNum: entry.pageNum,
+              previewUrl: entry.previewUrl,
+              text: window.MarathiAudit.clean(res.text),
+              confidence: res.confidence,
+              method: `Visual OCR (${batchSize}x)`
+            };
+          } catch (pageErr) {
+            console.error(`Page ${entry.pageNum} error:`, pageErr);
+            return {
+              pageNum: entry.pageNum,
+              previewUrl: entry.previewUrl,
+              text: `[पेज ${entry.pageNum} त्रुटी: ${pageErr.message}]`,
+              confidence: 0,
+              method: "Error"
+            };
+          }
+        })
+      );
+
+      results.sort((a, b) => a.pageNum - b.pageNum);
+      for (const r of results) {
+        nextItem.pages.push(r);
+      }
+
+      nextItem.donePages = batchEnd;
+      const elapsedSec = Math.max(0.1, (performance.now() - jobStartTime) / 1000);
+      const rate = (nextItem.donePages / elapsedSec).toFixed(1);
+      nextItem.speedText = `${rate} pg/s`;
+
       renderQueue();
 
-      if (state.activeItemId === nextItem.id && state.activePageIndex === p - 1) {
-        updateInspector();
-      } else if (state.activeItemId === nextItem.id && p === 1) {
-        state.activePageIndex = 0;
-        updateInspector();
+      if (state.activeItemId === nextItem.id) {
+        if (currentPage === 1 || state.activePageIndex >= nextItem.pages.length - results.length - 1) {
+          if (currentPage === 1) state.activePageIndex = 0;
+          updateInspector();
+        }
       }
+
+      currentPage = batchEnd + 1;
     }
 
     nextItem.status = "done";
+    // Release PDF.js document handle memory after completion
+    if (nextItem.docHandle && nextItem.docHandle.pdfDoc) {
+      nextItem.docHandle.pdfDoc.destroy().catch(() => {});
+      nextItem.docHandle = null;
+    }
   } catch (err) {
     console.error(err);
     nextItem.status = "error";
@@ -177,15 +284,18 @@ function renderQueue() {
       return `
       <div class="queue-item ${selected}" onclick="selectQueueItem('${item.id}')">
         <div class="queue-header">
-          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:210px;">${item.name}</span>
-          <span style="color:var(--accent-teal); font-size:0.78rem;">${statusText}</span>
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:185px;">${item.name}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="color:var(--accent-teal); font-size:0.78rem;">${statusText}</span>
+            <button class="remove-btn" title="काढा" onclick="removeQueueItem(event, '${item.id}')">×</button>
+          </div>
         </div>
         <div class="progress-track">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
         <div class="queue-meta">
           <span>${(item.file.size / (1024 * 1024)).toFixed(2)} MB</span>
-          <span>Client-Side OCR</span>
+          <span>${item.speedText ? item.speedText : `${window.LocalOCREngine.poolSize}x Parallel OCR`}</span>
         </div>
       </div>`;
     })
@@ -199,9 +309,42 @@ window.selectQueueItem = function (id) {
   updateInspector();
 };
 
+window.removeQueueItem = function (event, id) {
+  event.stopPropagation();
+  const idx = state.queue.findIndex((q) => q.id === id);
+  if (idx === -1) return;
+  const item = state.queue[idx];
+  if (item.status === "processing") {
+    alert("प्रोसेसिंग सुरू असलेली फाईल काढण्यासाठी आधी Pause करा.");
+    return;
+  }
+  item.pages.forEach((p) => {
+    if (p.previewUrl && p.previewUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(p.previewUrl);
+    }
+  });
+  if (item.docHandle && item.docHandle.pdfDoc) {
+    item.docHandle.pdfDoc.destroy().catch(() => {});
+  }
+  state.queue.splice(idx, 1);
+  if (state.activeItemId === id) {
+    state.activeItemId = state.queue[0] ? state.queue[0].id : null;
+    state.activePageIndex = 0;
+  }
+  renderQueue();
+  updateInspector();
+};
+
 function updateInspector() {
   const item = state.queue.find((q) => q.id === state.activeItemId);
-  if (!item) return;
+  if (!item) {
+    activeFileName.textContent = "Live Page Inspector";
+    pageIndicator.textContent = "पेज 0 / 0";
+    pageStats.textContent = "प्रत्येक पेजची इमेज रेंडर करून थेट मराठी युनिकोड तयार होते.";
+    pagePreviewImg.removeAttribute("src");
+    ocrTextEditor.value = "";
+    return;
+  }
 
   activeFileName.textContent = item.name;
   const total = item.pages.length;
@@ -209,6 +352,7 @@ function updateInspector() {
   if (total === 0) {
     pageIndicator.textContent = "पेज 0 / 0";
     ocrTextEditor.value = "";
+    pagePreviewImg.removeAttribute("src");
     return;
   }
 
@@ -217,7 +361,8 @@ function updateInspector() {
 
   const pageObj = item.pages[state.activePageIndex];
   pageIndicator.textContent = `पेज ${pageObj.pageNum} / ${item.totalPages}`;
-  pageStats.textContent = `अचूकता अंदाज: ~${pageObj.confidence}% • संपादन केल्यास आपोआप सेव्ह होते`;
+  pageStats.textContent = `अचूकता: ~${pageObj.confidence}% • ${pageObj.method || "OCR"} • संपादन आपोआप सेव्ह होते`;
+  auditBadge.textContent = pageObj.method || "Devanagari Audit Active";
   pagePreviewImg.src = pageObj.previewUrl;
   ocrTextEditor.value = pageObj.text;
 }
@@ -260,6 +405,38 @@ document.getElementById("runAuditBtn").addEventListener("click", () => {
   globalStatus.textContent = "सर्व पेजेसवर देवनागरी ऑडिट पूर्ण ✓";
 });
 
+document.getElementById("copyTextBtn").addEventListener("click", async () => {
+  const item = state.queue.find((q) => q.id === state.activeItemId);
+  if (!item || item.pages.length === 0) return;
+  const fullText = item.pages.map((p) => p.text).join("\n\n---\n\n");
+  try {
+    await navigator.clipboard.writeText(fullText);
+    globalStatus.textContent = "सर्व पेजेसचा मजकूर कॉपी झाला ✓";
+  } catch {
+    ocrTextEditor.select();
+    document.execCommand("copy");
+    globalStatus.textContent = "सध्याच्या पेजचा मजकूर कॉपी झाला ✓";
+  }
+});
+
+document.getElementById("downloadTxtBtn").addEventListener("click", () => {
+  const item = state.queue.find((q) => q.id === state.activeItemId);
+  if (!item || item.pages.length === 0) {
+    alert("डाउनलोड करण्यासाठी किमान १ पेज OCR पूर्ण होऊ द्या.");
+    return;
+  }
+  const fullText = item.pages.map((p) => p.text).join("\n\n");
+  const blob = new Blob([fullText], { type: "text/plain;charset=utf-8" });
+  const baseName = item.name.replace(/\.[^/.]+$/, "");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${baseName}_Marathi_Unicode_OCR.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  globalStatus.textContent = `${baseName}_Marathi_Unicode_OCR.txt डाउनलोड झाली ✓`;
+});
+
 document.getElementById("downloadDocxBtn").addEventListener("click", async () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (!item || item.pages.length === 0) {
@@ -272,10 +449,11 @@ document.getElementById("downloadDocxBtn").addEventListener("click", async () =>
   const blob = await window.DocxBuilder.buildDocxBlob(pageTexts);
 
   const baseName = item.name.replace(/\.[^/.]+$/, "");
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = `${baseName}_Marathi_Unicode_OCR.docx`;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
   globalStatus.textContent = `${baseName}_Marathi_Unicode_OCR.docx डाउनलोड झाली ✓`;
 });
