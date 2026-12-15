@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <title>VISION ADX • Option A Automated QA Test Suite</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="../js/shree-dev-adapter.js"></script>
+  <script src="../js/marathi-audit.js"></script>
+  <script src="../js/pdf-slicer.js"></script>
+  <script src="../js/layout-analyzer.js"></script>
+  <script src="../js/docx-builder.js"></script>
+  <style>
+    body { font-family: monospace; background: #090d16; color: #f8fafc; padding: 24px; line-height: 1.6; }
+    .pass { color: #2dd4bf; }
+    .fail { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h2>VISION ADX • Option A (Fully Editable DOCX) Automated QA Suite</h2>
+  <pre id="out">Running tests...</pre>
+  <script>
+    (async () => {
+      const log = [];
+      let passed = 0, failed = 0;
+      function assert(name, cond) {
+        if (cond) { passed++; log.push("PASS: " + name); }
+        else { failed++; log.push("FAIL: " + name); }
+      }
+
+      // 1. Marathi Audit Non-Destructive Tests
+      const sample = "मराठी भाषा आहे. दु:ख आणि स्व:ता तसेच क्रमश:";
+      const auditRes = window.MarathiAudit.analyze(sample);
+      assert("MarathiAudit preserves original text until accepted", auditRes.normalizedText === sample);
+      assert("MarathiAudit finds visarga suggestions", auditRes.suggestions.length >= 3);
+      const applied = window.MarathiAudit.applySuggestion(auditRes.normalizedText, auditRes.suggestions[0]);
+      assert("MarathiAudit applies accepted suggestion cleanly", applied.includes("दुःख"));
+      assert("Split matra ाे -> ो", window.MarathiAudit.normalizeSafe("काेणाचे") === "कोणाचे");
+
+      // 2. LayoutAnalyzer Structured Reconstruction Tests (Heading + Body + Table)
+      const mockOcr = {
+        confidence: 94,
+        lines: [
+          {
+            text: "महाराष्ट्र शासन परिपत्रक",
+            bbox: { x0: 450, y0: 120, x1: 1150, y1: 180 },
+            words: [
+              { text: "महाराष्ट्र", bbox: { x0: 450, y0: 120, x1: 680, y1: 180 }, is_bold: true, confidence: 96 },
+              { text: "शासन", bbox: { x0: 700, y0: 120, x1: 880, y1: 180 }, is_bold: true, confidence: 95 },
+              { text: "परिपत्रक", bbox: { x0: 900, y0: 120, x1: 1150, y1: 180 }, is_bold: true, confidence: 94 }
+            ]
+          },
+          {
+            text: "हा एक सामान्य मराठी परिच्छेद आहे.",
+            bbox: { x0: 150, y0: 240, x1: 1450, y1: 276 },
+            words: [
+              { text: "हा", bbox: { x0: 150, y0: 240, x1: 200, y1: 276 }, confidence: 95 },
+              { text: "एक", bbox: { x0: 220, y0: 240, x1: 280, y1: 276 }, confidence: 95 },
+              { text: "सामान्य", bbox: { x0: 300, y0: 240, x1: 450, y1: 276 }, confidence: 94 },
+              { text: "मराठी", bbox: { x0: 470, y0: 240, x1: 590, y1: 276 }, confidence: 96 },
+              { text: "परिच्छेद", bbox: { x0: 610, y0: 240, x1: 790, y1: 276 }, confidence: 92 },
+              { text: "आहे.", bbox: { x0: 810, y0: 240, x1: 900, y1: 276 }, confidence: 96 }
+            ]
+          },
+          {
+            text: "अ.क्र. विषय",
+            bbox: { x0: 150, y0: 340, x1: 900, y1: 376 },
+            words: [
+              { text: "अ.क्र.", bbox: { x0: 150, y0: 340, x1: 260, y1: 376 }, is_bold: true, confidence: 93 },
+              { text: "विषय", bbox: { x0: 650, y0: 340, x1: 780, y1: 376 }, is_bold: true, confidence: 94 }
+            ]
+          },
+          {
+            text: "१ मराठी युनिकोड",
+            bbox: { x0: 150, y0: 390, x1: 950, y1: 426 },
+            words: [
+              { text: "१", bbox: { x0: 150, y0: 390, x1: 190, y1: 426 }, confidence: 95 },
+              { text: "मराठी", bbox: { x0: 650, y0: 390, x1: 780, y1: 426 }, confidence: 94 },
+              { text: "युनिकोड", bbox: { x0: 800, y0: 390, x1: 950, y1: 426 }, confidence: 93 }
+            ]
+          }
+        ]
+      };
+
+      const pageModel = window.LayoutAnalyzer.analyzePage(mockOcr, {
+        widthPx: 1600,
+        heightPx: 2260,
+        pageWidthPt: 595.28,
+        pageHeightPt: 841.89
+      });
+
+      assert("LayoutAnalyzer detects Heading1", pageModel.report.headings >= 1);
+      assert("LayoutAnalyzer detects native Editable Table", pageModel.report.tables === 1);
+      assert("LayoutAnalyzer preserves Unicode paragraph", pageModel.plainText.includes("मराठी परिच्छेद"));
+
+      // 3. Option A Editable DOCX XML Validity Test
+      const blob = await window.DocxBuilder.buildDocxBlob([pageModel]);
+      assert("DocxBuilder generates valid Blob", blob && blob.size > 1000);
+      const zip = await JSZip.loadAsync(blob);
+      const docXml = await zip.file("word/document.xml").async("string");
+      const stylesXml = await zip.file("word/styles.xml").async("string");
+
+      const parser = new DOMParser();
+      const parsedDoc = parser.parseFromString(docXml, "application/xml");
+      const parsedStyles = parser.parseFromString(stylesXml, "application/xml");
+      assert("document.xml is strictly well-formed XML", !parsedDoc.querySelector("parsererror"));
+      assert("styles.xml is strictly well-formed XML", !parsedStyles.querySelector("parsererror"));
+      assert("DOCX contains native Heading1 style", docXml.includes('w:val="Heading1"'));
+      assert("DOCX contains native editable table (<w:tbl>)", docXml.includes("<w:tbl>"));
+      assert("DOCX contains native bold run (<w:b/>)", docXml.includes("<w:b/>"));
+      assert("DOCX does NOT flatten page as background image", !docXml.includes("<w:drawing>"));
+
+      // 4. File Validation Tests
+      let rejectedEmpty = false;
+      try { window.PDFSlicer.validateFile(new File([], "empty.pdf", { type: "application/pdf" })); }
+      catch (e) { rejectedEmpty = true; }
+      assert("PDFSlicer rejects 0-byte file", rejectedEmpty);
+
+      let rejectedExe = false;
+      try { window.PDFSlicer.validateFile(new File(["abc"], "bad.exe", { type: "application/x-msdownload" })); }
+      catch (e) { rejectedExe = true; }
+      assert("PDFSlicer rejects unsupported file type", rejectedExe);
+
+      log.push(`\nSUMMARY: Total=${passed + failed}, Passed=${passed}, Failed=${failed}`);
+      document.getElementById("out").textContent = log.join("\n");
+    })();
+  </script>
+</body>
+</html>
