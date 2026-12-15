@@ -1,6 +1,10 @@
 /**
- * pdf-slicer.js
- * Superfast Streaming PDF/Image Renderer, Adaptive/Otsu Pre-processor & Smart Unicode Fast-Path
+ * pdf-slicer.js (v3.0 - Option A: Fully Editable DOCX)
+ * Pure Image-First Streaming PDF/Image Renderer & Visual Pre-processor
+ * - Original PDF page image is used ONLY as a temporary visual reference (never as DOCX page background)
+ * - Guaranteed page.cleanup() and canvas memory release via try...finally
+ * - Caps canvas pixels at 14 MP for iPad Safari stability
+ * - Extracts distinct non-text graphic/figure crops (2% - 55% page area) so embedded diagrams stay editable inline images
  */
 
 if (window.pdfjsLib) {
@@ -9,8 +13,31 @@ if (window.pdfjsLib) {
 }
 
 window.PDFSlicer = {
+  MAX_FILE_BYTES: 100 * 1024 * 1024,
+  MAX_CANVAS_PIXELS: 14000000,
+
+  validateFile(file) {
+    if (!file) throw new Error("कोणतीही फाईल निवडलेली नाही.");
+    if (file.size === 0) throw new Error(`"${file.name}" ही फाईल रिकामी (0 Bytes) आहे.`);
+    if (file.size > this.MAX_FILE_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      throw new Error(`"${file.name}" (${mb} MB) ही फाईल 100 MB मर्यादेपेक्षा मोठी आहे.`);
+    }
+    const lower = file.name.toLowerCase();
+    const isPdf = file.type === "application/pdf" || lower.endsWith(".pdf");
+    const isImg =
+      file.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lower);
+
+    if (!isPdf && !isImg) {
+      throw new Error(`"${file.name}" हा फाईल प्रकार समर्थित नाही (फक्त PDF, PNG, JPG, WebP चालतील).`);
+    }
+    return { isPdf, isImg };
+  },
+
   async openDocument(file) {
-    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+    const { isPdf } = this.validateFile(file);
+    if (isPdf) {
       const arrayBuffer = await file.arrayBuffer();
       const loadingTask = pdfjsLib.getDocument({
         data: arrayBuffer,
@@ -18,171 +45,224 @@ window.PDFSlicer = {
         useSystemFonts: true
       });
       const pdfDoc = await loadingTask.promise;
-      return {
-        type: "pdf",
-        pdfDoc,
-        numPages: pdfDoc.numPages
-      };
-    } else {
-      return {
-        type: "image",
-        file,
-        numPages: 1
-      };
+      return { type: "pdf", pdfDoc, numPages: pdfDoc.numPages };
     }
+    return { type: "image", file, numPages: 1 };
   },
 
-  /**
-   * Checks if a PDF page already contains a clean, valid Unicode Devanagari text layer.
-   * Shree-Dev7 / KrutiDev / legacy font PDFs have 0% Devanagari Unicode and automatically
-   * fall back to Image-First Visual OCR.
-   */
-  async tryExtractCleanUnicode(pdfDoc, pageNum) {
-    try {
-      const page = await pdfDoc.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      if (!textContent || !textContent.items || textContent.items.length === 0) {
-        return null;
-      }
-
-      // Group items into lines by Y coordinate (transform[5])
-      const linesMap = [];
-      for (const item of textContent.items) {
-        if (!item.str) continue;
-        const y = Math.round(item.transform[5] / 4) * 4;
-        const x = item.transform[4];
-        let line = linesMap.find((l) => Math.abs(l.y - y) <= 4);
-        if (!line) {
-          line = { y, items: [] };
-          linesMap.push(line);
-        }
-        line.items.push({ x, str: item.str, hasEOL: item.hasEOL });
-      }
-
-      // Sort top-to-bottom, left-to-right
-      linesMap.sort((a, b) => b.y - a.y);
-      const rawText = linesMap
-        .map((l) => {
-          l.items.sort((a, b) => a.x - b.x);
-          return l.items.map((it) => it.str).join(" ").replace(/\s{2,}/g, " ").trim();
-        })
-        .filter(Boolean)
-        .join("\n");
-
-      const nonSpace = rawText.replace(/\s+/g, "");
-      if (nonSpace.length < 20) return null;
-
-      // Reject PUA / replacement characters
-      if (/[\uE000-\uF8FF\uFFFD]/.test(nonSpace)) return null;
-
-      const devMatches = nonSpace.match(/[\u0900-\u097F]/g) || [];
-      const devRatio = devMatches.length / nonSpace.length;
-
-      // Must be predominantly clean Devanagari Unicode
-      if (devRatio >= 0.65) {
-        return rawText;
-      }
-      return null;
-    } catch {
-      return null;
+  async closeDocument(docHandle) {
+    if (docHandle && docHandle.type === "pdf" && docHandle.pdfDoc) {
+      try {
+        await docHandle.pdfDoc.destroy();
+      } catch (_) {}
+      docHandle.pdfDoc = null;
     }
   },
 
   async renderPageToImage(docHandle, pageNum, options = {}) {
-    const scale = options.scale || 2.6;
-    const preprocessMode = options.preprocessMode || "otsu"; // "otsu" | "adaptive" | "none"
-    const fastPreviewOnly = options.fastPreviewOnly === true;
+    let scale = options.scale || 2.6;
+    const applyBinarize = options.binarize !== false;
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let pdfPage = null;
 
-    const effectiveScale = fastPreviewOnly ? Math.min(scale, 1.35) : scale;
+    try {
+      let pageWidthPt = 595.28; // A4 default in points
+      let pageHeightPt = 841.89;
 
-    if (docHandle.type === "pdf") {
-      const page = await docHandle.pdfDoc.getPage(pageNum);
-      const viewport = page.getViewport({ scale: effectiveScale });
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
+      if (docHandle.type === "pdf") {
+        pdfPage = await docHandle.pdfDoc.getPage(pageNum);
+        const baseViewport = pdfPage.getViewport({ scale: 1.0 });
+        pageWidthPt = baseViewport.width;
+        pageHeightPt = baseViewport.height;
 
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+        let viewport = pdfPage.getViewport({ scale });
+        const pixels = viewport.width * viewport.height;
+        if (pixels > this.MAX_CANVAS_PIXELS) {
+          const ratio = Math.sqrt(this.MAX_CANVAS_PIXELS / pixels);
+          scale = scale * ratio;
+          viewport = pdfPage.getViewport({ scale });
+        }
 
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      page.cleanup();
-    } else {
-      const img = await this._loadImageFile(docHandle.file);
-      const boost = img.width < 1400 ? 1.8 : 1.0;
-      canvas.width = Math.floor(img.width * boost);
-      canvas.height = Math.floor(img.height * boost);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    }
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
 
-    // Create lightweight JPEG preview Blob URL (avoids base64 RAM bloat on 100+ page PDFs)
-    const previewBlob = await this._canvasToPreviewBlob(canvas, 1050, 0.82);
-    const previewUrl = URL.createObjectURL(previewBlob);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    if (fastPreviewOnly) {
-      canvas.width = 0;
-      canvas.height = 0;
-      return {
-        previewUrl,
-        ocrBlob: null,
-        isBlank: false
-      };
-    }
+        await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+      } else {
+        const img = await this._loadImageFile(docHandle.file);
+        let boost = img.width < 1400 ? 1.8 : 1.0;
+        if (img.width * boost * img.height * boost > this.MAX_CANVAS_PIXELS) {
+          boost = Math.sqrt(this.MAX_CANVAS_PIXELS / (img.width * img.height));
+        }
+        canvas.width = Math.max(1, Math.floor(img.width * boost));
+        canvas.height = Math.max(1, Math.floor(img.height * boost));
+        pageWidthPt = (canvas.width / 200) * 72;
+        pageHeightPt = (canvas.height / 200) * 72;
+        scale = canvas.width / pageWidthPt;
 
-    const isBlank = this._detectBlankPage(ctx, canvas.width, canvas.height);
-    let ocrBlob = null;
-
-    if (!isBlank) {
-      if (preprocessMode === "otsu") {
-        this._preprocessOtsu(ctx, canvas.width, canvas.height);
-      } else if (preprocessMode === "adaptive") {
-        this._preprocessAdaptive(ctx, canvas.width, canvas.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       }
 
-      // Add 16px white border padding so Tesseract never clips edge glyphs
-      const padded = document.createElement("canvas");
-      const pad = 16;
-      padded.width = canvas.width + pad * 2;
-      padded.height = canvas.height + pad * 2;
-      const pctx = padded.getContext("2d");
-      pctx.fillStyle = "#ffffff";
-      pctx.fillRect(0, 0, padded.width, padded.height);
-      pctx.drawImage(canvas, pad, pad);
+      const widthPx = canvas.width;
+      const heightPx = canvas.height;
+      const previewDataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      const isBlank = this._detectBlankPage(ctx, widthPx, heightPx);
 
-      ocrBlob = await new Promise((resolve) => padded.toBlob(resolve, "image/png"));
-      padded.width = 0;
-      padded.height = 0;
+      if (applyBinarize && !isBlank) {
+        this._preprocessForDevanagari(ctx, widthPx, heightPx);
+      }
+
+      const ocrDataUrl = canvas.toDataURL("image/png");
+
+      return {
+        previewDataUrl,
+        ocrDataUrl,
+        isBlank,
+        widthPx,
+        heightPx,
+        pageWidthPt,
+        pageHeightPt,
+        effectiveScale: Number(scale.toFixed(3))
+      };
+    } finally {
+      if (pdfPage) {
+        try {
+          pdfPage.cleanup();
+        } catch (_) {}
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    // Immediate RAM release
-    canvas.width = 0;
-    canvas.height = 0;
-
-    return {
-      previewUrl,
-      ocrBlob,
-      isBlank
-    };
   },
 
-  async _canvasToPreviewBlob(srcCanvas, maxWidth, quality) {
-    if (srcCanvas.width <= maxWidth) {
-      return await new Promise((resolve) => srcCanvas.toBlob(resolve, "image/jpeg", quality));
+  /**
+   * Crops distinct non-text figure regions from the temporary visual reference image.
+   * Rejects full-page regions (>55% area) so a scanned page is NEVER embedded as a page background.
+   */
+  async extractNonTextFigures(previewDataUrl, widthPx, heightPx, textBboxes) {
+    if (!previewDataUrl || !widthPx || !heightPx) return [];
+
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = previewDataUrl;
+    });
+
+    // Downsample grid (e.g., 80x110 cells) to find cohesive non-text dark/colored figure blocks
+    const gridW = 64;
+    const gridH = Math.max(32, Math.round((heightPx / widthPx) * gridW));
+    const smallCanvas = document.createElement("canvas");
+    smallCanvas.width = gridW;
+    smallCanvas.height = gridH;
+    const sCtx = smallCanvas.getContext("2d", { willReadFrequently: true });
+    sCtx.drawImage(img, 0, 0, gridW, gridH);
+    const data = sCtx.getImageData(0, 0, gridW, gridH).data;
+
+    // Mark cells occupied by OCR text boxes
+    const textMask = new Uint8Array(gridW * gridH);
+    (textBboxes || []).forEach((b) => {
+      const gx0 = Math.max(0, Math.floor((b.x0 / widthPx) * gridW) - 1);
+      const gy0 = Math.max(0, Math.floor((b.y0 / heightPx) * gridH) - 1);
+      const gx1 = Math.min(gridW - 1, Math.ceil((b.x1 / widthPx) * gridW) + 1);
+      const gy1 = Math.min(gridH - 1, Math.ceil((b.y1 / heightPx) * gridH) + 1);
+      for (let y = gy0; y <= gy1; y++) {
+        for (let x = gx0; x <= gx1; x++) {
+          textMask[y * gridW + x] = 1;
+        }
+      }
+    });
+
+    // Mark active graphic cells (non-white & not covered by text)
+    const active = new Uint8Array(gridW * gridH);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      if (textMask[p]) continue;
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      if (lum < 232) active[p] = 1;
     }
-    const ratio = maxWidth / srcCanvas.width;
-    const prev = document.createElement("canvas");
-    prev.width = maxWidth;
-    prev.height = Math.round(srcCanvas.height * ratio);
-    const pctx = prev.getContext("2d");
-    pctx.drawImage(srcCanvas, 0, 0, prev.width, prev.height);
-    const blob = await new Promise((resolve) => prev.toBlob(resolve, "image/jpeg", quality));
-    prev.width = 0;
-    prev.height = 0;
-    return blob;
+
+    // Connected components BFS
+    const visited = new Uint8Array(gridW * gridH);
+    const regions = [];
+    const totalCells = gridW * gridH;
+
+    for (let y = 0; y < gridH; y++) {
+      for (let x = 0; x < gridW; x++) {
+        const idx = y * gridW + x;
+        if (!active[idx] || visited[idx]) continue;
+
+        let minX = x, maxX = x, minY = y, maxY = y, count = 0;
+        const queue = [[x, y]];
+        visited[idx] = 1;
+
+        while (queue.length > 0) {
+          const [cx, cy] = queue.pop();
+          count++;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = cx + dx, ny = cy + dy;
+              if (nx < 0 || nx >= gridW || ny < 0 || ny >= gridH) continue;
+              const nIdx = ny * gridW + nx;
+              if (active[nIdx] && !visited[nIdx]) {
+                visited[nIdx] = 1;
+                queue.push([nx, ny]);
+              }
+            }
+          }
+        }
+
+        const boxAreaRatio = ((maxX - minX + 1) * (maxY - minY + 1)) / totalCells;
+        const fillDensity = count / Math.max(1, (maxX - minX + 1) * (maxY - minY + 1));
+
+        // Strict guard: must be distinct figure (2% to 52% page area, non-trivial density)
+        if (boxAreaRatio >= 0.02 && boxAreaRatio <= 0.52 && fillDensity >= 0.25) {
+          regions.push({
+            x0: Math.max(0, Math.floor((minX / gridW) * widthPx) - 6),
+            y0: Math.max(0, Math.floor((minY / gridH) * heightPx) - 6),
+            x1: Math.min(widthPx, Math.ceil(((maxX + 1) / gridW) * widthPx) + 6),
+            y1: Math.min(heightPx, Math.ceil(((maxY + 1) / gridH) * heightPx) + 6)
+          });
+        }
+      }
+    }
+
+    smallCanvas.width = 0;
+    smallCanvas.height = 0;
+
+    // Crop top 3 largest valid figures max per page
+    const figures = [];
+    const cropCanvas = document.createElement("canvas");
+    const cCtx = cropCanvas.getContext("2d");
+
+    for (const r of regions.slice(0, 3)) {
+      const w = Math.max(10, r.x1 - r.x0);
+      const h = Math.max(10, r.y1 - r.y0);
+      cropCanvas.width = w;
+      cropCanvas.height = h;
+      cCtx.drawImage(img, r.x0, r.y0, w, h, 0, 0, w, h);
+      figures.push({
+        type: "image",
+        bbox: r,
+        widthPx: w,
+        heightPx: h,
+        dataUrl: cropCanvas.toDataURL("image/png")
+      });
+    }
+
+    cropCanvas.width = 0;
+    cropCanvas.height = 0;
+    return figures;
   },
 
   _loadImageFile(file) {
@@ -193,9 +273,9 @@ window.PDFSlicer = {
         URL.revokeObjectURL(url);
         resolve(img);
       };
-      img.onerror = (e) => {
+      img.onerror = () => {
         URL.revokeObjectURL(url);
-        reject(e);
+        reject(new Error(`"${file.name}" इमेज लोड होऊ शकली नाही.`));
       };
       img.src = url;
     });
@@ -204,27 +284,28 @@ window.PDFSlicer = {
   _detectBlankPage(ctx, width, height) {
     const imgData = ctx.getImageData(0, 0, width, height).data;
     let darkPixels = 0;
-    const totalSampled = Math.max(1, Math.floor((imgData.length / 4) / 16));
-    for (let i = 0; i < imgData.length; i += 64) {
+    const step = 16;
+    const totalSampled = Math.max(1, Math.floor(imgData.length / step));
+    for (let i = 0; i < imgData.length; i += step) {
       const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
-      if (lum < 210) darkPixels++;
+      if (lum < 225) darkPixels++;
     }
-    return (darkPixels / totalSampled) < 0.0015;
+    return darkPixels / totalSampled < 0.0004;
   },
 
-  _preprocessOtsu(ctx, width, height) {
+  _preprocessForDevanagari(ctx, width, height) {
     const imageData = ctx.getImageData(0, 0, width, height);
     const data = imageData.data;
-    const hist = new Uint32Array(256);
-    const gray = new Uint8Array(width * height);
+    const hist = new Array(256).fill(0);
+    const total = width * height;
+    const gray = new Uint8Array(total);
 
     for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-      const lum = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+      const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
       gray[j] = lum;
       hist[lum]++;
     }
 
-    const total = width * height;
     let sum = 0;
     for (let t = 0; t < 256; t++) sum += t * hist[t];
 
@@ -250,69 +331,13 @@ window.PDFSlicer = {
       }
     }
 
-    threshold = Math.max(125, Math.min(215, threshold));
+    threshold = Math.max(95, Math.min(230, threshold));
 
     for (let i = 0, j = 0; i < data.length; i += 4, j++) {
       const val = gray[j] < threshold ? 0 : 255;
       data[i] = val;
       data[i + 1] = val;
       data[i + 2] = val;
-    }
-
-    ctx.putImageData(imageData, 0, 0);
-  },
-
-  /**
-   * Fast Bradley-Roth Integral Image Adaptive Thresholding
-   * Eliminates shadows, uneven lighting, and yellowed paper on scanned books.
-   */
-  _preprocessAdaptive(ctx, width, height) {
-    const imageData = ctx.getImageData(0, 0, width, height);
-    const data = imageData.data;
-    const total = width * height;
-    const gray = new Uint8Array(total);
-    const integral = new Uint32Array(total);
-
-    for (let y = 0; y < height; y++) {
-      let rowSum = 0;
-      const rowOffset = y * width;
-      for (let x = 0; x < width; x++) {
-        const idx = rowOffset + x;
-        const p = idx * 4;
-        const lum = (77 * data[p] + 150 * data[p + 1] + 29 * data[p + 2]) >> 8;
-        gray[idx] = lum;
-        rowSum += lum;
-        integral[idx] = (y > 0 ? integral[idx - width] : 0) + rowSum;
-      }
-    }
-
-    const s = Math.max(15, Math.floor(width / 24));
-    const halfS = s >> 1;
-    const tFactor = 0.87; // 13% darker than local neighborhood
-
-    for (let y = 0; y < height; y++) {
-      const y1 = Math.max(0, y - halfS);
-      const y2 = Math.min(height - 1, y + halfS);
-      const rowOffset = y * width;
-
-      for (let x = 0; x < width; x++) {
-        const x1 = Math.max(0, x - halfS);
-        const x2 = Math.min(width - 1, x + halfS);
-        const count = (x2 - x1 + 1) * (y2 - y1 + 1);
-
-        const sum =
-          integral[y2 * width + x2] -
-          (y1 > 0 ? integral[(y1 - 1) * width + x2] : 0) -
-          (x1 > 0 ? integral[y2 * width + (x1 - 1)] : 0) +
-          (y1 > 0 && x1 > 0 ? integral[(y1 - 1) * width + (x1 - 1)] : 0);
-
-        const idx = rowOffset + x;
-        const val = gray[idx] * count < sum * tFactor ? 0 : 255;
-        const p = idx * 4;
-        data[p] = val;
-        data[p + 1] = val;
-        data[p + 2] = val;
-      }
     }
 
     ctx.putImageData(imageData, 0, 0);

@@ -1,67 +1,106 @@
 /**
- * marathi-audit.js
- * Devanagari Matra, Velanti, Kana, Danda, Visarga, and Post-OCR Cleanup Audit
+ * marathi-audit.js (v3.0)
+ * Non-Destructive Devanagari Unicode Normalization & Suggestion Engine
+ * - Never silently alters context-dependent Marathi words
+ * - Fixes only unambiguous split matra sequences (ाे -> ो, NFC)
+ * - Generates reviewable Accept/Reject suggestions for visarga (ः), duplicate matras, spacing
  */
 
 window.MarathiAudit = {
-  clean(rawText) {
+  normalizeSafe(rawText) {
     if (!rawText) return "";
-
-    let text = rawText
+    return rawText
       .normalize("NFC")
-      // Remove zero-width non-printing artifacts
       .replace(/[\u200B\uFEFF]/g, "")
-      // Split vowel / matra reconstructions common in Tesseract Devanagari OCR
-      .replace(/अाे/g, "ओ")
-      .replace(/आे/g, "ओ")
-      .replace(/अाै/g, "औ")
-      .replace(/आै/g, "औ")
-      .replace(/अाॅ/g, "ऑ")
-      .replace(/अॅ/g, "ॲ")
+      .replace(/ाे/g, "ो")
+      .replace(/ाै/g, "ौ")
       .replace(/अा/g, "आ")
       .replace(/इा/g, "ई")
       .replace(/एे/g, "ऐ")
-      .replace(/ओा/g, "औ")
-      .replace(/ाे/g, "ो")
-      .replace(/ाै/g, "ौ")
-      .replace(/ाॅ/g, "ॉ")
-      // Collapse accidental duplicate matras / signs
-      .replace(/([ािीुूेैोौृॅॉ])\1+/g, "$1")
-      .replace(/([ंःँ])\1+/g, "$1")
-      // Remove stray spaces before matras, halant, anusvara, visarga, and punctuation
-      .replace(/\s+([ािीुूेैोौृॅॉ्ंःँ,।॥?!])/g, "$1")
-      // Fix pipe characters misread for Devanagari Danda after Devanagari text
-      .replace(/([\u0900-\u097F])\s*\|\|/g, "$1॥")
-      .replace(/([\u0900-\u097F])\s*\|/g, "$1।")
-      // Common Marathi Visarga (ः) repairs where OCR outputs ':'
-      .replace(/दु\s*:\s*ख/g, "दुःख")
-      .replace(/स्व\s*:\s*ता/g, "स्वतः")
-      .replace(/स्वत\s*:/g, "स्वतः")
-      .replace(/नि\s*:\s*शुल्क/g, "निःशुल्क")
-      .replace(/नि\s*:\s*संशय/g, "निःसंशय")
-      .replace(/नि\s*:\s*संदेह/g, "निःसंदेह")
-      .replace(/नि\s*:\s*स्वार्थ/g, "निःस्वार्थ")
-      .replace(/मन\s*:\s*पूर्वक/g, "मनःपूर्वक")
-      .replace(/अंत\s*:\s*करण/g, "अंतःकरण")
-      .replace(/पुन\s*:\s*पुन्हा/g, "पुनःपुन्हा")
-      .replace(/प्राय\s*:\s*/g, "प्रायः ")
-      .replace(/अक्षरश\s*:/g, "अक्षरशः")
-      .replace(/क्रमश\s*:/g, "क्रमशः")
-      .replace(/विशेषत\s*:/g, "विशेषतः")
-      .replace(/सामान्यत\s*:/g, "सामान्यतः")
-      .replace(/मूलत\s*:/g, "मूलतः")
-      .replace(/अंतत\s*:/g, "अंततः")
-      .replace(/प्रथमत\s*:/g, "प्रथमतः")
-      .replace(/पूर्णत\s*:/g, "पूर्णतः")
-      .replace(/अंशत\s*:/g, "अंशतः")
-      .replace(/वस्तुत\s*:/g, "वस्तुतः")
-      .replace(/संभवत\s*:/g, "संभवतः")
-      // Clean horizontal & vertical whitespace
-      .replace(/[ \t]{2,}/g, " ")
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
+      .replace(/ओा/g, "औ");
+  },
 
-    return text;
+  analyze(rawText) {
+    const normalized = this.normalizeSafe(rawText);
+    const suggestions = [];
+
+    const rules = [
+      {
+        id: "visarga-dukh",
+        regex: /दु\s*:\s*ख/g,
+        replacement: "दुःख",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "visarga-swatah",
+        regex: /स्व\s*:\s*ता/g,
+        replacement: "स्वतः",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "visarga-nishulk",
+        regex: /नि\s*:\s*शुल्क/g,
+        replacement: "निःशुल्क",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "visarga-kramashah",
+        regex: /क्रमश\s*:/g,
+        replacement: "क्रमशः",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "visarga-visheshatah",
+        regex: /विशेषत\s*:/g,
+        replacement: "विशेषतः",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "visarga-samanyatah",
+        regex: /सामान्यत\s*:/g,
+        replacement: "सामान्यतः",
+        reason: "कोलन (:) ऐवजी देवनागरी विसर्ग (ः)"
+      },
+      {
+        id: "dup-matra",
+        regex: /([\u0900-\u097F])([ािीुूेैोौ])\2+/g,
+        replacementFn: (match, base, matra) => `${base}${matra}`,
+        reason: "दुहेरी मात्रा / वेलांटी दुरुस्ती"
+      },
+      {
+        id: "space-before-matra",
+        regex: /\s+([ािीुूेैोौ्ंः])/g,
+        replacementFn: (match, mark) => mark,
+        reason: "अक्षर आणि मात्रा यांतील अनावश्यक रिकामी जागा"
+      }
+    ];
+
+    rules.forEach((rule) => {
+      let m;
+      while ((m = rule.regex.exec(normalized)) !== null) {
+        const original = m[0];
+        const proposed = rule.replacementFn
+          ? rule.replacementFn(...m)
+          : rule.replacement;
+        if (original !== proposed) {
+          suggestions.push({
+            uid: `${rule.id}_${m.index}_${Math.random().toString(36).slice(2, 6)}`,
+            original,
+            proposed,
+            reason: rule.reason
+          });
+        }
+      }
+    });
+
+    return {
+      normalizedText: normalized,
+      suggestions
+    };
+  },
+
+  applySuggestion(text, suggestion) {
+    if (!text || !suggestion) return text;
+    return text.replace(suggestion.original, suggestion.proposed);
   }
 };

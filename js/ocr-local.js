@@ -1,74 +1,93 @@
 /**
- * ocr-local.js
- * Superfast Parallel Client-Side Visual OCR Engine using Tesseract.js v5 Worker Pool
+ * ocr-local.js (v3.0 - Option A: Structured Layout Data)
+ * Resilient Client-Side Visual OCR Engine using Tesseract.js WASM (mar + hin + eng)
+ * Returns structured blocks, paragraphs, lines, and words with bounding boxes & confidence
+ * for native Word element reconstruction (headings, bold/italic, alignment, tables).
  */
 
 window.LocalOCREngine = {
-  scheduler: null,
-  workers: [],
+  worker: null,
   isReady: false,
   initPromise: null,
-  currentLang: "mar+eng",
-  poolSize: Math.min(4, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) / 2))),
+  statusCallback: null,
 
-  async init(lang = "mar+eng", onStatus = null) {
-    if (this.isReady && this.scheduler && this.currentLang === lang) return;
+  async init(onStatus) {
+    this.statusCallback = onStatus || null;
+    if (this.isReady && this.worker) return;
+    if (this.initPromise) return this.initPromise;
 
-    if (this.initPromise) {
-      await this.initPromise;
-      if (this.isReady && this.currentLang === lang) return;
-    }
-
-    if (this.scheduler && this.currentLang !== lang) {
-      await this.terminate();
-    }
-
-    this.currentLang = lang;
     this.initPromise = (async () => {
-      if (onStatus) {
-        onStatus(`${this.poolSize}x पॅरलल मराठी OCR इंजिन लोड होत आहे (${lang})...`);
-      }
-
-      const scheduler = Tesseract.createScheduler();
-      const langs = lang.split("+");
-
-      const workerPromises = Array.from({ length: this.poolSize }, async () => {
-        const worker = await Tesseract.createWorker(langs, 1);
-        await worker.setParameters({
-          preserve_interword_spaces: "1",
-          tessedit_pageseg_mode: "3"
+      let tempWorker = null;
+      try {
+        if (this.statusCallback) {
+          this.statusCallback("मराठी OCR मॉडेल लोड होत आहे (प्रथमच ~4MB)...");
+        }
+        tempWorker = await Tesseract.createWorker(["mar", "hin", "eng"], 1, {
+          logger: (m) => {
+            if (this.statusCallback && m.status === "recognizing text") {
+              const pct = Math.round((m.progress || 0) * 100);
+              this.statusCallback(`OCR स्कॅनिंग: ${pct}%`);
+            }
+          }
         });
-        scheduler.addWorker(worker);
-        return worker;
-      });
-
-      this.workers = await Promise.all(workerPromises);
-      this.scheduler = scheduler;
-      this.isReady = true;
+        await tempWorker.setParameters({
+          preserve_interword_spaces: "1"
+        });
+        this.worker = tempWorker;
+        this.isReady = true;
+      } catch (err) {
+        if (tempWorker) {
+          try {
+            await tempWorker.terminate();
+          } catch (_) {}
+        }
+        this.worker = null;
+        this.isReady = false;
+        throw new Error(`OCR इंजिन सुरू होऊ शकले नाही: ${err.message}`);
+      } finally {
+        this.initPromise = null;
+      }
     })();
 
-    try {
-      await this.initPromise;
-    } finally {
-      this.initPromise = null;
-    }
+    return this.initPromise;
   },
 
-  async recognizePage(imageInput, lang = "mar+eng", onStatus = null) {
-    await this.init(lang, onStatus);
-    const { data } = await this.scheduler.addJob("recognize", imageInput);
-    return {
-      text: data.text || "",
-      confidence: Math.round(data.confidence || 0)
-    };
+  async recognizePage(ocrDataUrl, onStatus, maxRetries = 2) {
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        await this.init(onStatus);
+        const { data } = await this.worker.recognize(ocrDataUrl);
+        return {
+          text: data.text || "",
+          confidence: Math.round(data.confidence || 0),
+          blocks: data.blocks || [],
+          paragraphs: data.paragraphs || [],
+          lines: data.lines || [],
+          words: data.words || []
+        };
+      } catch (err) {
+        lastError = err;
+        await this.terminate();
+        if (attempt < maxRetries && onStatus) {
+          onStatus(`OCR पुन्हा प्रयत्न करत आहे (${attempt}/${maxRetries})...`);
+        }
+      }
+    }
+
+    throw lastError || new Error("OCR पेज वाचताना त्रुटी आली.");
   },
 
   async terminate() {
-    if (this.scheduler) {
-      await this.scheduler.terminate();
-      this.scheduler = null;
-      this.workers = [];
-      this.isReady = false;
+    this.initPromise = null;
+    this.isReady = false;
+    if (this.worker) {
+      const w = this.worker;
+      this.worker = null;
+      try {
+        await w.terminate();
+      } catch (_) {}
     }
   }
 };
