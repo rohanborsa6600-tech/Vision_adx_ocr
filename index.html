@@ -9,9 +9,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/liquid-glass.css" />
 
-  <!-- PDF.js (Pure Image Rendering) -->
+  <!-- PDF.js (Pure Image Rendering + Clean Unicode Check) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <!-- Tesseract.js v5 (100% Client-Side Marathi WASM OCR) -->
+  <!-- Tesseract.js v5 (Parallel Client-Side Marathi WASM OCR) -->
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <!-- JSZip (For .docx OpenXML Generation) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -26,21 +26,32 @@
       <span>VISION ADX • Marathi OCR Studio</span>
     </div>
 
-    <div class="dpi-switcher">
-      <span>Render Quality:</span>
-      <select id="dpiSelect">
-        <option value="2.2">220 DPI (Fast)</option>
-        <option value="2.6" selected>260 DPI (Balanced)</option>
-        <option value="3.0">300 DPI (Ultra Sharp)</option>
-      </select>
+    <div class="controls-strip">
+      <div class="dpi-switcher">
+        <span>Quality:</span>
+        <select id="dpiSelect">
+          <option value="2.2">220 DPI (Fast)</option>
+          <option value="2.6" selected>260 DPI (Balanced)</option>
+          <option value="3.0">300 DPI (Ultra Sharp)</option>
+        </select>
+      </div>
+
+      <div class="dpi-switcher">
+        <span>Lang:</span>
+        <select id="langSelect">
+          <option value="mar+eng" selected>मराठी + Eng (Superfast)</option>
+          <option value="mar">फक्त मराठी (Fastest)</option>
+          <option value="mar+hin+eng">मराठी + हिंदी + Eng</option>
+        </select>
+      </div>
     </div>
 
-    <div class="status-badge" id="globalStatus">तयार • 100% Client-Side OCR</div>
+    <div class="status-badge" id="globalStatus">तयार • Parallel Client-Side OCR</div>
   </header>
 
   <!-- Main Workspace -->
   <main class="workspace">
-    <!-- Left Panel: Dropzone & 5-File Queue -->
+    <!-- Left Panel: Dropzone & Queue -->
     <section class="glass-panel">
       <div class="dropzone" id="dropzone">
         <h3>PDF किंवा Image ड्रॉप करा</h3>
@@ -48,11 +59,19 @@
         <input type="file" id="fileInput" accept=".pdf,image/*" multiple hidden />
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-size:0.84rem; font-weight:600;">प्रोसेसिंग रांग (Max 5 Files)</span>
-        <label style="font-size:0.78rem; color:var(--text-secondary); display:flex; align-items:center; gap:6px; cursor:pointer;">
-          <input type="checkbox" id="binarizeToggle" checked />
-          Otsu Contrast Boost
+      <div class="panel-options">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span style="font-size:0.84rem; font-weight:600;">प्रोसेसिंग रांग (Max 10)</span>
+          <select id="preprocessSelect" class="mini-select" title="Preprocessing Mode">
+            <option value="otsu" selected>Otsu (Crisp PDF)</option>
+            <option value="adaptive">Adaptive (Scans/Shadow)</option>
+            <option value="none">No Filter</option>
+          </select>
+        </div>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="fastPathToggle" checked />
+          <span>⚡ Smart Unicode Fast-Path (शक्यता असल्यास थेट अचूक मजकूर)</span>
         </label>
       </div>
 
@@ -105,6 +124,8 @@
     <button class="dock-btn" id="addFilesBtn">+ नवीन फाईल</button>
     <button class="dock-btn" id="pauseResumeBtn">⏸ Pause</button>
     <button class="dock-btn" id="runAuditBtn">✨ देवनागरी ऑडिट</button>
+    <button class="dock-btn" id="copyTextBtn">📋 कॉपी</button>
+    <button class="dock-btn" id="downloadTxtBtn">📄 .TXT</button>
     <button class="dock-btn primary" id="downloadDocxBtn">⬇ .DOCX डाउनलोड</button>
     <span class="made-by-tag">MADE BY ADX</span>
   </nav>
