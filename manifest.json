@@ -1,0 +1,10 @@
+{
+  "name": "VISION ADX • Marathi OCR Studio",
+  "short_name": "ADX OCR",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#14b8a6",
+  "description": "Pure Image-First Marathi Devanagari & Shree-Dev PDF/Image OCR to Unicode DOCX Studio",
+  "icons": []
+}

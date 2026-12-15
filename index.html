@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VISION ADX • Marathi PDF & Image OCR Studio</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/liquid-glass.css" />
+
+  <!-- PDF.js (Pure Image Rendering) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Tesseract.js v5 (100% Client-Side Marathi WASM OCR) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- JSZip (For .docx OpenXML Generation) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <div class="ambient-backdrop"></div>
+
+  <!-- Floating Pill Topbar -->
+  <header class="floating-topbar">
+    <div class="brand-pill">
+      <span class="brand-dot"></span>
+      <span>VISION ADX • Marathi OCR Studio</span>
+    </div>
+
+    <div class="dpi-switcher">
+      <span>Render Quality:</span>
+      <select id="dpiSelect">
+        <option value="2.2">220 DPI (Fast)</option>
+        <option value="2.6" selected>260 DPI (Balanced)</option>
+        <option value="3.0">300 DPI (Ultra Sharp)</option>
+      </select>
+    </div>
+
+    <div class="status-badge" id="globalStatus">तयार • 100% Client-Side OCR</div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Panel: Dropzone & 5-File Queue -->
+    <section class="glass-panel">
+      <div class="dropzone" id="dropzone">
+        <h3>PDF किंवा Image ड्रॉप करा</h3>
+        <p>Shree-Dev7 PDF, स्कॅन केलेली पुस्तके, JPG/PNG (100 MB पर्यंत)</p>
+        <input type="file" id="fileInput" accept=".pdf,image/*" multiple hidden />
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:0.84rem; font-weight:600;">प्रोसेसिंग रांग (Max 5 Files)</span>
+        <label style="font-size:0.78rem; color:var(--text-secondary); display:flex; align-items:center; gap:6px; cursor:pointer;">
+          <input type="checkbox" id="binarizeToggle" checked />
+          Otsu Contrast Boost
+        </label>
+      </div>
+
+      <div class="queue-list" id="queueList">
+        <p style="font-size:0.82rem; color:var(--text-secondary); text-align:center; padding:24px 0;">
+          अद्याप कोणतीही फाईल निवडलेली नाही.
+        </p>
+      </div>
+    </section>
+
+    <!-- Right Panel: Live Image-to-Unicode Inspector -->
+    <section class="glass-panel">
+      <div class="inspector-header">
+        <div>
+          <h2 style="font-size:1.05rem;" id="activeFileName">Live Page Inspector</h2>
+          <span style="font-size:0.78rem; color:var(--text-secondary);" id="pageStats">
+            प्रत्येक पेजची इमेज रेंडर करून थेट मराठी युनिकोड तयार होते.
+          </span>
+        </div>
+
+        <div class="page-nav">
+          <button class="mini-btn" id="prevPageBtn">◀ मागील</button>
+          <span style="font-size:0.84rem; font-weight:600;" id="pageIndicator">पेज 0 / 0</span>
+          <button class="mini-btn" id="nextPageBtn">पुढील ▶</button>
+        </div>
+      </div>
+
+      <div class="split-canvas-editor">
+        <div class="preview-box">
+          <div class="box-label">
+            <span>रेंडर केलेली पेज इमेज (Visual Source)</span>
+            <span id="dpiLabel">260 DPI</span>
+          </div>
+          <img id="pagePreviewImg" alt="Page Preview" />
+        </div>
+
+        <div class="editor-box">
+          <div class="box-label">
+            <span>मराठी युनिकोड मजकूर (संपादनयोग्य)</span>
+            <span id="auditBadge" style="color:var(--accent-teal);">Devanagari Audit Active</span>
+          </div>
+          <textarea id="ocrTextEditor" placeholder="OCR सुरू झाल्यावर इथे अचूक मराठी युनिकोड मजकूर दिसेल..."></textarea>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Capsule Dock -->
+  <nav class="bottom-dock">
+    <button class="dock-btn" id="addFilesBtn">+ नवीन फाईल</button>
+    <button class="dock-btn" id="pauseResumeBtn">⏸ Pause</button>
+    <button class="dock-btn" id="runAuditBtn">✨ देवनागरी ऑडिट</button>
+    <button class="dock-btn primary" id="downloadDocxBtn">⬇ .DOCX डाउनलोड</button>
+    <span class="made-by-tag">MADE BY ADX</span>
+  </nav>
+
+  <!-- Pure Client-Side Scripts (GitHub Pages Ready) -->
+  <script src="./js/marathi-audit.js"></script>
+  <script src="./js/pdf-slicer.js"></script>
+  <script src="./js/ocr-local.js"></script>
+  <script src="./js/docx-builder.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
