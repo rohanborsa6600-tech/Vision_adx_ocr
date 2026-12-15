@@ -76,6 +76,13 @@ body {
   box-shadow: 0 0 12px var(--accent-teal);
 }
 
+.controls-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .dpi-switcher {
   display: flex;
   align-items: center;
@@ -88,7 +95,7 @@ body {
   color: var(--text-secondary);
 }
 
-.dpi-switcher select {
+.dpi-switcher select, .mini-select {
   background: transparent;
   color: var(--text-primary);
   border: none;
@@ -97,7 +104,15 @@ body {
   cursor: pointer;
 }
 
-.dpi-switcher select option {
+.mini-select {
+  background: rgba(0, 0, 0, 0.28);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.76rem;
+}
+
+.dpi-switcher select option, .mini-select option {
   background: #0f172a;
   color: #f8fafc;
 }
@@ -165,6 +180,21 @@ body {
   color: var(--text-secondary);
 }
 
+.panel-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle-row {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
 .queue-list {
   display: flex;
   flex-direction: column;
@@ -194,6 +224,26 @@ body {
   font-size: 0.86rem;
   font-weight: 600;
   margin-bottom: 6px;
+}
+
+.remove-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  color: var(--text-secondary);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remove-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
 }
 
 .progress-track {
@@ -325,9 +375,9 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-primary);
-  padding: 9px 16px;
+  padding: 9px 14px;
   border-radius: 999px;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease;
