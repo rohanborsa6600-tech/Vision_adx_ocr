@@ -36,6 +36,27 @@
       assert("MarathiAudit applies accepted suggestion cleanly", applied.includes("दुःख"));
       assert("Split matra ाे -> ो", window.MarathiAudit.normalizeSafe("काेणाचे") === "कोणाचे");
 
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0,0,300,150);
+      assert("White page", PDFSlicer._detectBlankPage(ctx,300,150));
+      ctx.fillStyle = "rgb(195,195,195)";
+      ctx.fillRect(1,2,1,6);
+      assert("Sparse faint strokes retained", !PDFSlicer._detectBlankPage(ctx,300,150));
+      PDFSlicer._preprocessForDevanagari(ctx,300,150);
+      assert("Otsu retains threshold pixels", ctx.getImageData(1,2,1,1).data[0] === 0);
+      const noText = LayoutAnalyzer.analyzePage({lines:[], text:""}, {});
+      assert("No false 100% score", noText.report.avgConfidence === null);
+      const fallback = LayoutAnalyzer.analyzePage({lines:[], text:"ज्ञानेश्वर\nश्रीक्षेत्र"}, {});
+      assert("Text without coordinates retained", fallback.plainText === "ज्ञानेश्वर\nश्रीक्षेत्र" && fallback.elements.length === 2);
+      const pdf = {type:"pdf",pdfDoc:{getPage: async () => ({
+        getViewport: ({scale}) => ({width:72*scale,height:72*scale}),
+        render: () => ({promise:Promise.resolve()}), cleanup() {}
+      })}};
+      for (const dpi of [220,260,300]) {
+        const page = await PDFSlicer.renderPageToImage(pdf,1,{scale:dpi/72});
+        assert("PDF resolution "+dpi, page.widthPx === dpi);
+      }
       // 2. LayoutAnalyzer Structured Reconstruction Tests (Heading + Body + Table)
       const mockOcr = {
         confidence: 94,
