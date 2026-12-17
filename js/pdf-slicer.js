@@ -140,11 +140,26 @@ window.PDFSlicer = {
         this._preprocessForDevanagari(ctx, widthPx, heightPx);
       }
 
-      const ocrDataUrl = canvas.toDataURL("image/png");
+      // Avoid retaining base64 copies of large OCR inputs in the JavaScript heap.
+      const ocrBlob = isBlank ? null : await new Promise((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG तयार करता आली नाही.")), "image/png");
+      });
+      // Retain a bounded preview for long jobs. Full-size pixels still feed OCR and crops.
+      let thumbnail = previewDataUrl;
+      if (docHandle.numPages > 12 && widthPx * heightPx > 1000000) {
+        const ratio = Math.sqrt(1000000 / (widthPx * heightPx));
+        const small = document.createElement("canvas");
+        small.width = Math.max(1, Math.floor(widthPx * ratio));
+        small.height = Math.max(1, Math.floor(heightPx * ratio));
+        small.getContext("2d").drawImage(canvas, 0, 0, small.width, small.height);
+        thumbnail = small.toDataURL("image/jpeg", 0.85);
+        small.width = small.height = 0;
+      }
 
       return {
         previewDataUrl,
-        ocrDataUrl,
+        thumbnail,
+        ocrBlob,
         isBlank,
         widthPx,
         heightPx,

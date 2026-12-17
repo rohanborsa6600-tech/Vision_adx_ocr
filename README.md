@@ -8,8 +8,8 @@ No build or backend OCR service is required.
 ## Processing and review
 
 - The browser reads files locally. PDF.js 6.5.438 and its matching module worker
-  load on first PDF use. Tesseract.js v5 runs Marathi, Hindi and English OCR in
-  a local worker. JSZip packages WordprocessingML locally. The network is still
+  load on first PDF use. Tesseract.js v5 runs Marathi-first OCR in a local worker.
+  Hindi and English are opt-in. JSZip packages WordprocessingML locally. The network is still
   needed for jsDelivr scripts, workers and language data. Google Fonts is optional.
   Third-party scripts run with page privileges. This is not an offline or independently
   security-certified installation.
@@ -19,8 +19,8 @@ No build or backend OCR service is required.
   shows the effective DPI for the rendered page. The selector applies to the
   next document or a retry. Image resizing is independent of PDF DPI.
 - Only a completely white, opaque rendered canvas skips recognition. Otsu
-  binarization is optional and defaults off. Single-intensity images are left
-  unchanged. OCR confidence is a model estimate, not measured accuracy.
+  binarization is an optional comparison pass. Single-intensity inputs
+  to the Otsu function are left unchanged. OCR confidence is a model estimate, not measured accuracy.
 - Compare each page with the preview. Use **मूळ OCR पहा** for the recognition
   result before editing. Automatic layout can reflow spacing and line breaks.
   Missing coordinates or differences in reconstructed text trigger literal
@@ -35,11 +35,44 @@ No build or backend OCR service is required.
   original, retry or manually transcribe the page. A nonwhite page containing
   only graphics may still require review. Export before closing the tab.
 
+## Phase 2 OCR controls
+
+Open **मराठी OCR • भाषा व मांडणी** before adding a file. A document uses
+the settings captured at the start of processing. A retry reads the current
+controls. The default uses Marathi integer weights from the Tesseract.js
+language package. Fast and Best load the matching upstream Tesseract
+`tessdata_fast` or `tessdata_best` files at tag 4.1.0. These two options bypass
+the language-only IndexedDB model cache, so switching back can require another
+download. Only one worker is active. A model name does not guarantee a better
+reading. Select English for mixed documents.
+
+Automatic layout uses ink projections on a small copy. The first read always
+covers the full image. Columns use automatic layout, sparse pages use sparse
+text, and paragraph/table pages use a single block with interword spaces
+preserved. Character, word and line modes additionally test a padded crop.
+Regular glyph grids can trigger a second reading with expanded visual gutters.
+These are heuristics. They can mistake headings, noise or verse for other layouts.
+
+When indicated, a separate canvas tests rotation up to four degrees, local
+contrast or adaptive binarization, conservative smoothing and at most 2×
+magnification. The comparison budget is about 3.2 MP. At most two suspicious
+word crops per page get another read. Long documents keep reduced previews
+but OCR and figure extraction use the full render. Keep the original file for
+review. Retained previews and the WASM heap can still consume substantial memory.
+
+Use **देवनागरी ऑडिट** to compare candidate readings. The script and confidence
+score is only a review hint. A nonempty first result stays authoritative until
+a user approves changes. Only when the complete first reading is empty can
+another pass supply the text, with a warning. A full-page replacement asks
+for confirmation and uses literal paragraphs. Word changes are offered only
+where the target is unambiguous. Check punctuation, numbers, tables, mixed
+scripts and rare conjuncts carefully. Raw OCR, NFC and editable text are separate.
+
 ## Privacy
 
 Document persistence is off on each fresh page load. Enabling the storage
 checkbox explicitly allows unencrypted storage of filenames, text (including
-raw OCR), edits and layout data in this browser. To restore, enable the checkbox
+raw OCR, NFC and alternate readings), edits and layout data in this browser. To restore, enable the checkbox
 with an empty queue. Enabling it with files already loaded saves the current
 queue. Unchecking it or using the clear button deletes the app's saved session.
 Previously saved sessions are not automatically read or deleted.
@@ -55,7 +88,7 @@ Clearing the session does not erase downloaded files.
 1. Open `tests/test-runner.html` and check the final pass/fail summary. It
    exercises synthetic canvas, layout, Unicode, PDF scaling and DOCX checks.
 2. Open `tests/ocr.html` and press Start. This sends the ten local PNG fixtures
-   directly to Tesseract, bypassing app preprocessing. CER sums Levenshtein
+   to the local engine, bypassing the PDF/image renderer and layout builder. CER sums Levenshtein
    distances over NFC Unicode code points with whitespace collapsed, divided
    by total nonblank reference length. Blank-page insertions are separate.
    Four fixtures repeat one passage. The three letter charts are not typical
@@ -68,6 +101,32 @@ Clearing the session does not erase downloaded files.
    for recognition and DOCX verification of all 251 pages, including 25 blanks.
    The stress PDF repeats the ten examples in corpus order.
 
+4. Open `tests/phase2.html` for deterministic segmentation, preprocessing,
+   script, candidate and worker tests. Run `python tests/browser_phase2.py`
+   for live language switches, acceptance, actual DOCX and request checks.
+5. For Linux Chromium measurements, install Python dependencies
+   `playwright psutil regex Pillow` in a test environment. Use
+   `python tests/benchmark_phase2.py /tmp/standard.json` and repeat with
+   `--model fast` or `--model best` and different output paths. Use
+   `--phase1 --url http://127.0.0.1:8001/` to benchmark an independently
+   served copy of commit a967db8. Each run imports all 28 files through the UI,
+   enables English for the two mixed validation pages in Phase 2, attempts
+   export on completed pages and checks the editable XML. Inspect the
+   completion flags. Output JSON includes test OCR text and review candidates.
+   `python tests/shree_visual.py` runs a separate one-word sensitivity probe.
+   See [validation provenance](tests/validation/README.md).
+
+Metrics are micro-averaged edit distances after NFC and whitespace collapse.
+WER splits on whitespace, retains punctuation and counts chart cells as words.
+No-space CER removes all whitespace. Grapheme rate uses Unicode extended
+grapheme clusters (Python regex `\X`). Timings span file selection through
+queue completion, including model initialization and optional rereads, excluding
+DOCX download. Memory samples sum Chromium child-process proportional set size
+(PSS) every ~200 ms including browser overhead. The sampled maximum is not a
+hard upper bound. For small samples, timing and memory can vary considerably.
+
 Browser tests do not establish device-specific memory safety, Word pagination
 or OCR accuracy on unseen documents. Test representative scans and target
 devices separately.
+
+[दुसऱ्या टप्प्याचा मराठी अहवाल](PHASE2-MR.md)

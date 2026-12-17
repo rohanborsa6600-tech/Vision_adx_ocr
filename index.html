@@ -47,6 +47,30 @@
       </div>
 
       <div class="option-toggles">
+        <details>
+          <summary>मराठी OCR • भाषा व मांडणी</summary>
+          <label><input type="checkbox" id="hinOCR"> हिंदी</label>
+          <label><input type="checkbox" id="engOCR"> English</label>
+          <label>मॉडेल
+            <select id="ocrModel" class="mini-btn">
+              <option value="standard">मराठी • सामान्य</option>
+              <option value="fast">Fast</option>
+              <option value="best">Best (जास्त मेमरी)</option>
+            </select>
+          </label>
+          <label>मांडणी
+            <select id="ocrKind" class="mini-btn">
+              <option value="auto">स्वयंचलित</option>
+              <option value="paragraph">परिच्छेद</option>
+              <option value="columns">स्तंभ</option>
+              <option value="table">तक्ता</option>
+              <option value="character">अक्षर</option>
+              <option value="word">शब्द</option>
+              <option value="line">ओळ</option>
+              <option value="sparse">विरळ मजकूर</option>
+            </select>
+          </label>
+        </details>
         <label>
           <input type="checkbox" id="persistSession" autocomplete="off" />
           या ब्राउझरमध्ये फाइलची नावे व मजकूर कायम जतन करा (कूटबद्ध नाही)
@@ -54,7 +78,7 @@
         <button type="button" class="mini-btn" id="clearSession">जतन केलेले सत्र मिटवा</button>
         <label>
           <input type="checkbox" id="binarizeToggle" />
-          Otsu Contrast Boost (स्पष्ट देवनागरी OCR साठी)
+          Otsu पर्यायी वाचन
         </label>
         <label>
           <input type="checkbox" id="extractFiguresToggle" checked />
@@ -141,6 +165,7 @@
   <script src="./js/shree-dev-adapter.js"></script>
   <script src="./js/marathi-audit.js"></script>
   <script src="./js/pdf-slicer.js"></script>
+  <script src="./js/ocr-vision.js"></script>
   <script src="./js/ocr-local.js"></script>
   <script src="./js/layout-analyzer.js"></script>
   <script src="./js/docx-builder.js"></script>

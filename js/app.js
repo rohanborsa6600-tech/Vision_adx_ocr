@@ -113,6 +113,8 @@ function saveSession() {
             previewUrl: "",
             text: p.text,
             rawText: p.rawText,
+            normalizedText: p.normalizedText,
+            review: p.review,
             isBlank: p.isBlank,
             effectiveDpi: p.effectiveDpi,
             requestedDpi: p.requestedDpi,
@@ -223,12 +225,22 @@ async function handleFiles(fileList) {
   processQueue();
 }
 
-async function processSinglePage(item, pageNum, scale) {
+function ocrSettings() {
+  return {
+    model: document.getElementById("ocrModel").value,
+    kind: document.getElementById("ocrKind").value,
+    hindi: document.getElementById("hinOCR").checked,
+    english: document.getElementById("engOCR").checked,
+    otsu: binarizeToggle.checked
+  };
+}
+
+async function processSinglePage(item, pageNum, scale, settings = ocrSettings()) {
   globalStatus.textContent = `${item.name} • पेज ${pageNum}/${item.totalPages} इमेज रेंडर होत आहे...`;
 
   const rendered = await window.PDFSlicer.renderPageToImage(item.docHandle, pageNum, {
     scale,
-    binarize: binarizeToggle.checked
+    binarize: false
   });
 
   if (state.abortRequested || state.isPaused) return null;
@@ -238,11 +250,11 @@ async function processSinglePage(item, pageNum, scale) {
   let incomplete = false;
 
   if (!rendered.isBlank) {
-    ocrRes = await window.LocalOCREngine.recognizePage(rendered.ocrDataUrl, (msg) => {
+    ocrRes = await window.LocalOCREngine.recognizePage(rendered.ocrBlob, (msg) => {
       if (!state.isPaused && !state.abortRequested) {
         globalStatus.textContent = `${item.name} • पेज ${pageNum}/${item.totalPages} (${msg})`;
       }
-    });
+    }, settings);
 
     if (extractFiguresToggle.checked && !state.abortRequested && !state.isPaused) {
       try {
@@ -265,13 +277,19 @@ async function processSinglePage(item, pageNum, scale) {
     incomplete = true;
     pageModel = LayoutAnalyzer.analyzePage({ text: rawText, confidence: ocrRes.confidence }, rendered);
   }
+  if (ocrRes.review) {
+    pageModel.report.warnings.push(...ocrRes.review.flags);
+    if (ocrRes.review.choices.length) pageModel.report.warnings.push("पर्यायी वाचन देवनागरी ऑडिटमध्ये तपासा.");
+  }
   if (incomplete) pageModel.report.warnings.push("पुनर्रचना अपूर्ण आहे. पुन्हा स्कॅन करा.");
 
   return {
     pageNum,
-    previewUrl: rendered.previewDataUrl,
+    previewUrl: rendered.thumbnail || rendered.previewDataUrl,
     text: pageModel.plainText,
     rawText,
+    normalizedText: rawText.normalize("NFC"),
+    review: ocrRes.review,
     isBlank: rendered.isBlank,
     requestedDpi: Math.round(scale * 72),
     effectiveDpi: rendered.effectiveDpi,
@@ -327,6 +345,7 @@ async function processQueue() {
     }
 
     const scale = selectedScale();
+    nextItem.settings ??= ocrSettings();
 
     for (let p = nextItem.donePages + 1; p <= nextItem.totalPages; p++) {
       if (state.isPaused || state.abortRequested) {
@@ -337,7 +356,7 @@ async function processQueue() {
       }
 
       try {
-        const pageResult = await processSinglePage(nextItem, p, scale);
+        const pageResult = await processSinglePage(nextItem, p, scale, nextItem.settings);
         if (!pageResult) {
           state.isProcessing = false;
           renderQueue();
@@ -682,6 +701,17 @@ document.getElementById("runAuditBtn").addEventListener("click", () => {
 
   const pageObj = item.pages[state.activePageIndex];
   const { suggestions } = window.MarathiAudit.analyze(pageObj.text);
+  for (const choice of pageObj.review?.choices || []) {
+    // Never guess which repeated occurrence to change or replace existing edits.
+    if (choice.page && pageObj.userEdited) continue;
+    const original = choice.page ? pageObj.text : choice.original;
+    const index = pageObj.text.indexOf(original);
+    if (index < 0 || index !== pageObj.text.lastIndexOf(original)) continue;
+    const end = index + original.length;
+    if (!choice.page && ((index && !/\s/.test(pageObj.text[index - 1])) ||
+        (end < pageObj.text.length && !/\s/.test(pageObj.text[end])))) continue;
+    suggestions.push({ ...choice, original, index });
+  }
   state.currentSuggestions = suggestions;
   renderAuditSuggestions();
 });
@@ -693,7 +723,7 @@ function renderAuditSuggestions() {
   if (state.currentSuggestions.length === 0) {
     const okMsg = document.createElement("p");
     okMsg.style.cssText = "font-size:0.8rem; color:var(--accent-teal);";
-    okMsg.textContent = "या पानावर कोणतीही संशयास्पद देवनागरी त्रुटी आढळली नाही ✓";
+    okMsg.textContent = "सध्या लागू करता येणाऱ्या सूचना नाहीत. मूळ पानाशी तुलना करा.";
     auditList.appendChild(okMsg);
     return;
   }
@@ -704,6 +734,8 @@ function renderAuditSuggestions() {
       "display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; background:rgba(255,255,255,0.05); border-radius:12px; margin-top:6px; font-size:0.82rem;";
 
     const info = document.createElement("span");
+    info.style.whiteSpace = "pre-wrap";
+    info.style.overflowWrap = "anywhere";
     info.textContent = `"${sug.original}" → "${sug.proposed}" (${sug.reason})`;
 
     const actions = document.createElement("div");
@@ -718,6 +750,10 @@ function renderAuditSuggestions() {
       const item = state.queue.find((q) => q.id === state.activeItemId);
       if (!item || !item.pages[state.activePageIndex]) return;
       const pageObj = item.pages[state.activePageIndex];
+      if (sug.page) {
+        if (!confirm("संपूर्ण पानाचे वाचन बदलून साधे परिच्छेद वापरायचे? मूळ OCR स्वतंत्र राहील.")) return;
+        pageObj.pageModel.literal = true;
+      }
       const updated = window.MarathiAudit.applySuggestion(pageObj.text, sug);
       pageObj.text = updated;
       pageObj.userEdited = true;
