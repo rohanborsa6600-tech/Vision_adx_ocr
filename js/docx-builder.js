@@ -5,17 +5,16 @@
  * - Native Runs (<w:r>) with bold (<w:b/>), italic (<w:i/>), font size (<w:sz>, <w:szCs>)
  * - Native Editable Tables (<w:tbl>, <w:tblGrid>, <w:tr>, <w:tc>, borders, padding)
  * - Native Inline Figures (<w:drawing>) for cropped illustrations (NEVER full-page backgrounds!)
- * - Strict XML 1.0 sanitization & Devanagari Unicode NFC preservation
+ * - XML escaping without changing Unicode normalization
  */
 
 window.DocxBuilder = {
   sanitizeXmlText(str) {
     if (!str) return "";
-    const validXmlChars = str.replace(
-      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,
-      ""
-    );
-    return validXmlChars
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(str)) {
+      throw new Error("मजकुरात XML मध्ये न चालणारे चिन्ह आहे. संपादकात तपासा.");
+    }
+    return str
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -35,7 +34,7 @@ window.DocxBuilder = {
 
   _buildRunXml(run, fontPt) {
     const szHalfPt = Math.max(14, Math.min(72, Math.round((fontPt || 12) * 2)));
-    const text = (run.text || "").normalize("NFC");
+    const text = run.text || "";
     const lines = text.split(/\r?\n/);
 
     const rPr = [
@@ -134,7 +133,7 @@ window.DocxBuilder = {
     pagesInput.forEach((pageEntry, pageIdx) => {
       if (typeof pageEntry === "string") {
         // Backward-compatible plain string mode
-        const lines = pageEntry.normalize("NFC").split(/\r?\n/);
+        const lines = pageEntry.split(/\r?\n/);
         lines.forEach((line) => {
           if (line.length === 0) {
             bodyParts.push(`<w:p/>`);

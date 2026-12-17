@@ -61,7 +61,7 @@ window.LocalOCREngine = {
         const { data } = await this.worker.recognize(ocrDataUrl);
         return {
           text: data.text || "",
-          confidence: Math.round(data.confidence || 0),
+          confidence: Number.isFinite(data.confidence) ? data.confidence : null,
           blocks: data.blocks || [],
           paragraphs: data.paragraphs || [],
           lines: data.lines || [],

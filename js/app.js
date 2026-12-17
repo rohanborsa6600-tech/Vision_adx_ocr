@@ -7,6 +7,8 @@
  * - XSS-safe DOM rendering (textContent only)
  */
 
+const persistSession = document.getElementById("persistSession");
+persistSession.checked = false;
 const STORAGE_KEY = "vision_adx_ocr_option_a_v3";
 
 const state = {
@@ -74,8 +76,8 @@ function restoreSavedSession() {
           file: null,
           fileSize: s.fileSize || 0,
           name: s.name,
-          status: "restored",
-          totalPages: s.totalPages || s.pages.length,
+          status: s.complete ? "restored" : "review",
+          totalPages: s.totalPages,
           donePages: s.pages.length,
           pages: s.pages
         });
@@ -86,10 +88,13 @@ function restoreSavedSession() {
       updateInspector();
       globalStatus.textContent = "मागील सत्रातील संपादित मजकूर पुनर्प्राप्त केला ✓";
     }
-  } catch (_) {}
+  } catch (_) {
+    alert("जतन केलेले सत्र उघडता आले नाही.");
+  }
 }
 
 function saveSession() {
+  if (!persistSession.checked) return;
   try {
     const serializable = {
       activeItemId: state.activeItemId,
@@ -101,10 +106,16 @@ function saveSession() {
           name: item.name,
           fileSize: item.file ? item.file.size : item.fileSize || 0,
           totalPages: item.totalPages,
+          // Previews and figures are intentionally excluded from browser storage.
+          complete: canExport(item) && !item.pages.some(p => p.pageModel.report.figures),
           pages: item.pages.map((p) => ({
             pageNum: p.pageNum,
             previewUrl: "",
             text: p.text,
+            rawText: p.rawText,
+            isBlank: p.isBlank,
+            effectiveDpi: p.effectiveDpi,
+            requestedDpi: p.requestedDpi,
             confidence: p.confidence,
             error: p.error || false,
             userEdited: p.userEdited || false,
@@ -114,6 +125,7 @@ function saveSession() {
                   pageHeightTwips: p.pageModel.pageHeightTwips,
                   margins: p.pageModel.margins,
                   report: p.pageModel.report,
+                  literal: p.pageModel.literal,
                   elements: (p.pageModel.elements || []).filter((e) => e.type !== "image")
                 }
               : null
@@ -121,12 +133,40 @@ function saveSession() {
         }))
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-  } catch (_) {}
+  } catch (_) {
+    persistSession.checked = false;
+    alert("सत्र जतन झाले नाही. उपलब्ध जागा आणि ब्राउझरच्या परवानग्या तपासा.");
+  }
 }
 
+function clearSession() {
+  persistSession.checked = false;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (_) {
+    alert("जुने सत्र मिटवता आले नाही. ब्राउझरची साइट माहिती तपासा.");
+  }
+}
+
+persistSession.addEventListener("change", () => {
+  if (!persistSession.checked) return clearSession();
+  if (!state.queue.length) restoreSavedSession();
+  else saveSession();
+});
+document.getElementById("clearSession").addEventListener("click", clearSession);
+
+function selectedScale() {
+  return Number(dpiSelect.value) / 72;
+}
+
+function showDpi(page) {
+  dpiLabel.textContent = page?.effectiveDpi
+    ? `पान: ${page.effectiveDpi} DPI (निवड ${page.requestedDpi})`
+    : page ? "प्रतिमा" : `${dpiSelect.value} DPI`;
+}
 dpiSelect.addEventListener("change", () => {
-  const val = parseFloat(dpiSelect.value);
-  dpiLabel.textContent = `${Math.round(val * 100)} DPI`;
+  const item = state.queue.find(q => q.id === state.activeItemId);
+  showDpi(item?.pages[state.activePageIndex]);
 });
 
 dropzone.addEventListener("click", () => fileInput.click());
@@ -193,8 +233,9 @@ async function processSinglePage(item, pageNum, scale) {
 
   if (state.abortRequested || state.isPaused) return null;
 
-  let ocrRes = { text: "", confidence: 100, blocks: [], paragraphs: [], lines: [], words: [] };
+  let ocrRes = { text: "", confidence: null, blocks: [], paragraphs: [], lines: [], words: [] };
   let extractedFigures = [];
+  let incomplete = false;
 
   if (!rendered.isBlank) {
     ocrRes = await window.LocalOCREngine.recognizePage(rendered.ocrDataUrl, (msg) => {
@@ -204,34 +245,72 @@ async function processSinglePage(item, pageNum, scale) {
     });
 
     if (extractFiguresToggle.checked && !state.abortRequested && !state.isPaused) {
-      const textBoxes = (ocrRes.lines || []).map((l) => l.bbox).filter(Boolean);
-      extractedFigures = await window.PDFSlicer.extractNonTextFigures(
-        rendered.previewDataUrl,
-        rendered.widthPx,
-        rendered.heightPx,
-        textBoxes
-      );
+      try {
+        const textBoxes = (ocrRes.lines || []).map(line => line?.bbox).filter(Boolean);
+        extractedFigures = await window.PDFSlicer.extractNonTextFigures(
+          rendered.previewDataUrl, rendered.widthPx, rendered.heightPx, textBoxes
+        );
+      } catch {
+        incomplete = true;
+      }
     }
   }
 
-  const pageModel = window.LayoutAnalyzer.analyzePage(ocrRes, rendered, extractedFigures);
+  // Keep recognition output available even if a later reconstruction step fails.
+  const rawText = LayoutAnalyzer.sourceText(ocrRes);
+  let pageModel;
+  try {
+    pageModel = LayoutAnalyzer.analyzePage(ocrRes, rendered, extractedFigures);
+  } catch {
+    incomplete = true;
+    pageModel = LayoutAnalyzer.analyzePage({ text: rawText, confidence: ocrRes.confidence }, rendered);
+  }
+  if (incomplete) pageModel.report.warnings.push("पुनर्रचना अपूर्ण आहे. पुन्हा स्कॅन करा.");
 
   return {
     pageNum,
     previewUrl: rendered.previewDataUrl,
     text: pageModel.plainText,
+    rawText,
+    isBlank: rendered.isBlank,
+    requestedDpi: Math.round(scale * 72),
+    effectiveDpi: rendered.effectiveDpi,
     confidence: pageModel.report.avgConfidence,
     pageModel,
     userEdited: false,
-    error: false
+    error: incomplete
   };
 }
 
+function pagesComplete(item) {
+  return Number.isInteger(item.totalPages) && item.totalPages > 0 &&
+    item.donePages === item.totalPages && item.pages.length === item.totalPages &&
+    Array.from(item.pages).every((page, index) =>
+      page?.pageNum === index + 1 && page.error === false &&
+      Array.isArray(page.pageModel?.elements) &&
+      (page.isBlank || page.userEdited || page.pageModel.elements.length > 0) &&
+      (page.isBlank === true || page.text?.trim())
+    );
+}
+
+function canExport(item) {
+  return Boolean(item && !item.retrying &&
+    ["done", "restored"].includes(item.status) && pagesComplete(item));
+}
+
+function refreshStatus(item) {
+  if (item.file && item.donePages === item.totalPages && item.status !== "processing") {
+    item.status = pagesComplete(item) ? "done" : "review";
+  }
+}
+
 async function processQueue() {
-  if (state.isProcessing || state.isPaused) return;
+  if (state.isProcessing || state.isPaused || state.queue.some(item => item.retrying)) return;
   const nextItem = state.queue.find((q) => q.status === "queued" || q.status === "processing");
   if (!nextItem) {
-    globalStatus.textContent = "सर्व फाईल्स पूर्ण झाल्या ✓";
+    globalStatus.textContent = state.queue.some(item => !canExport(item))
+      ? "अपूर्ण पाने तपासा. त्रुटी असल्यास पुन्हा प्रयत्न करा."
+      : "सर्व फाईल्स पूर्ण झाल्या ✓";
     return;
   }
 
@@ -247,7 +326,7 @@ async function processQueue() {
       nextItem.totalPages = nextItem.docHandle.numPages;
     }
 
-    const scale = parseFloat(dpiSelect.value) || 2.6;
+    const scale = selectedScale();
 
     for (let p = nextItem.donePages + 1; p <= nextItem.totalPages; p++) {
       if (state.isPaused || state.abortRequested) {
@@ -271,7 +350,7 @@ async function processQueue() {
           pageNum: p,
           previewUrl: "",
           text: `[पेज ${p} वाचताना त्रुटी: ${pageErr.message}]`,
-          confidence: 0,
+          confidence: null,
           pageModel: null,
           userEdited: false,
           error: true
@@ -288,7 +367,7 @@ async function processQueue() {
       }
     }
 
-    nextItem.status = "done";
+    nextItem.status = pagesComplete(nextItem) ? "done" : "review";
     await window.PDFSlicer.closeDocument(nextItem.docHandle);
     nextItem.docHandle = null;
   } catch (err) {
@@ -345,6 +424,7 @@ function renderQueue() {
     statusSpan.textContent =
       item.status === "done" || item.status === "restored"
         ? "पूर्ण ✓"
+        : item.status === "review" ? "तपासा"
         : item.status === "error"
         ? "त्रुटी"
         : `${item.donePages}/${item.totalPages || "?"} (${pct}%)`;
@@ -437,7 +517,7 @@ function renderLayoutReport(pageObj) {
     `तक्ते (Tables): ${r.tables}`,
     `चित्रे (Figures): ${r.figures}`,
     `फॉन्ट अंदाज: ${r.bodyFontPt} pt`,
-    `अचूकता अंदाज: ~${r.avgConfidence}%`
+    r.avgConfidence == null ? "OCR विश्वासपातळी: उपलब्ध नाही" : `OCR विश्वासपातळी: ${r.avgConfidence}%`
   ];
 
   chips.forEach((label) => {
@@ -456,6 +536,8 @@ function renderLayoutReport(pageObj) {
 }
 
 function updateInspector() {
+  auditDrawer.style.display = "none";
+  showDpi();
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (!item) {
     activeFileName.textContent = "Live Page Inspector";
@@ -474,6 +556,7 @@ function updateInspector() {
 
   if (total === 0) {
     pageIndicator.textContent = "पेज 0 / 0";
+    pagePreviewImg.removeAttribute("src");
     ocrTextEditor.value = "";
     retryPageBtn.style.display = "none";
     layoutReportBar.style.display = "none";
@@ -484,6 +567,7 @@ function updateInspector() {
   if (state.activePageIndex < 0) state.activePageIndex = 0;
 
   const pageObj = item.pages[state.activePageIndex];
+  showDpi(pageObj);
   pageIndicator.textContent = `पेज ${pageObj.pageNum} / ${item.totalPages}`;
   pageStats.textContent = pageObj.error
     ? "या पेजवर त्रुटी आली होती — पुन्हा प्रयत्न करा"
@@ -500,28 +584,51 @@ function updateInspector() {
   renderLayoutReport(pageObj);
 }
 
+document.getElementById("showRaw").addEventListener("click", () => {
+  const item = state.queue.find(q => q.id === state.activeItemId);
+  const page = item?.pages[state.activePageIndex];
+  if (page) alert(page.rawText || "मूळ OCR मजकूर उपलब्ध नाही.");
+});
+
 retryPageBtn.addEventListener("click", async () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (!item || !item.file || !item.pages[state.activePageIndex]) return;
 
   const pageObj = item.pages[state.activePageIndex];
+  if (state.isProcessing || state.isPaused) return alert("प्रक्रिया पूर्ण होऊ द्या.");
+  const previousText = pageObj.text;
+  const index = state.activePageIndex;
+  item.retrying = true;
   retryPageBtn.disabled = true;
   try {
     if (!item.docHandle) {
       item.docHandle = await window.PDFSlicer.openDocument(item.file);
     }
-    const scale = parseFloat(dpiSelect.value) || 2.6;
+    const scale = selectedScale();
     const fresh = await processSinglePage(item, pageObj.pageNum, scale);
     if (fresh) {
-      item.pages[state.activePageIndex] = fresh;
-      saveSession();
+      if (pageObj.text !== previousText) return alert("स्कॅनदरम्यान मजकूर बदलला. संपादने जतन केली आहेत.");
+      if (previousText.trim() && pageObj.pageModel && !fresh.text.trim()) {
+        return alert("नवीन मजकूर आढळला नाही. जुना मजकूर कायम ठेवला आहे.");
+      }
+      if (pageObj.pageModel && previousText !== fresh.text &&
+          !confirm("नवीन स्कॅनचा मजकूर वेगळा आहे. जुना मजकूर बदलावा?")) return;
+      item.pages[index] = fresh;
+      refreshStatus(item);
+      renderQueue();
       updateInspector();
-      globalStatus.textContent = `पेज ${pageObj.pageNum} पुन्हा स्कॅन झाले ✓`;
+      globalStatus.textContent = fresh.error ? "पुनर्रचना अपूर्ण आहे." :
+        `पेज ${pageObj.pageNum} पुन्हा स्कॅन झाले ✓`;
     }
   } catch (err) {
     alert(`पुन्हा स्कॅन करताना त्रुटी: ${err.message}`);
   } finally {
+    await window.PDFSlicer.closeDocument(item.docHandle);
+    item.docHandle = null;
+    item.retrying = false;
+    saveSession();
     retryPageBtn.disabled = false;
+    if (state.queue.some(q => q.status === "queued")) processQueue();
   }
 });
 
@@ -529,7 +636,10 @@ ocrTextEditor.addEventListener("input", () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (item && item.pages[state.activePageIndex]) {
     const pageObj = item.pages[state.activePageIndex];
+    auditDrawer.style.display = "none";
     pageObj.text = ocrTextEditor.value;
+    refreshStatus(item);
+    renderQueue();
     pageObj.userEdited = true;
     saveSession();
   }
@@ -558,9 +668,8 @@ document.getElementById("pauseResumeBtn").addEventListener("click", async (e) =>
 
   if (state.isPaused) {
     state.abortRequested = true;
-    globalStatus.textContent = "प्रोसेसिंग तात्काळ थांबवले (Paused)";
-    await window.LocalOCREngine.terminate();
-    state.isProcessing = false;
+    // Let the in-flight page settle before another queue loop can take ownership.
+    globalStatus.textContent = "चालू प्रक्रिया थांबवत आहे (Paused)";
   } else {
     state.abortRequested = false;
     processQueue();
@@ -572,15 +681,7 @@ document.getElementById("runAuditBtn").addEventListener("click", () => {
   if (!item || !item.pages[state.activePageIndex]) return;
 
   const pageObj = item.pages[state.activePageIndex];
-  const { normalizedText, suggestions } = window.MarathiAudit.analyze(pageObj.text);
-
-  if (normalizedText !== pageObj.text) {
-    pageObj.text = normalizedText;
-    pageObj.userEdited = true;
-    ocrTextEditor.value = normalizedText;
-    saveSession();
-  }
-
+  const { suggestions } = window.MarathiAudit.analyze(pageObj.text);
   state.currentSuggestions = suggestions;
   renderAuditSuggestions();
 });
@@ -622,7 +723,7 @@ function renderAuditSuggestions() {
       pageObj.userEdited = true;
       ocrTextEditor.value = updated;
       saveSession();
-      state.currentSuggestions.splice(idx, 1);
+      state.currentSuggestions = window.MarathiAudit.analyze(updated).suggestions;
       renderAuditSuggestions();
     });
 
@@ -680,8 +781,8 @@ document.getElementById("downloadReportBtn").addEventListener("click", () => {
 // Download Fully Editable Native Word .DOCX
 document.getElementById("downloadDocxBtn").addEventListener("click", async () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
-  if (!item || item.pages.length === 0) {
-    alert("डाउनलोड करण्यासाठी किमान १ पेज OCR पूर्ण होऊ द्या.");
+  if (!canExport(item)) {
+    alert("सर्व पाने पूर्ण होणे आवश्यक आहे. त्रुटी असल्यास पुन्हा स्कॅन करा. न वाचलेला मजकूर तपासून भरा.");
     return;
   }
 
@@ -694,19 +795,12 @@ document.getElementById("downloadDocxBtn").addEventListener("click", async () =>
 
     // Build structured page models (syncing any manual user edits cleanly)
     const structuredPages = item.pages.map((p) => {
-      if (p.pageModel && !p.userEdited) {
-        return p.pageModel;
-      }
-      const baseModel = p.pageModel || {
-        pageWidthTwips: 11906,
-        pageHeightTwips: 16838,
-        margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 },
-        elements: []
-      };
-      return {
-        ...baseModel,
-        elements: window.LayoutAnalyzer.syncUserEditsToElements(p.text, baseModel.elements)
-      };
+      if (!p.userEdited) return p.pageModel;
+      const base = p.pageModel;
+      const elements = base.literal
+        ? [...LayoutAnalyzer.literalParagraphs(p.text), ...base.elements.filter(e => e.type === "image")]
+        : LayoutAnalyzer.syncUserEditsToElements(p.text, base.elements);
+      return { ...base, elements };
     });
 
     const blob = await window.DocxBuilder.buildDocxBlob(structuredPages);
@@ -731,5 +825,3 @@ document.getElementById("downloadDocxBtn").addEventListener("click", async () =>
     }
   }
 });
-
-restoreSavedSession();

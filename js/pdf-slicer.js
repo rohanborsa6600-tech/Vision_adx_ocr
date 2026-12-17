@@ -7,10 +7,8 @@
  * - Extracts distinct non-text graphic/figure crops (2% - 55% page area) so embedded diagrams stay editable inline images
  */
 
-if (window.pdfjsLib) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-}
+// Keep the API and module worker on the same pinned, patched release.
+const PDF_BUILD = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/";
 
 window.PDFSlicer = {
   MAX_FILE_BYTES: 100 * 1024 * 1024,
@@ -38,14 +36,29 @@ window.PDFSlicer = {
   async openDocument(file) {
     const { isPdf } = this.validateFile(file);
     if (isPdf) {
+      const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      if (String.fromCharCode(...header) !== "%PDF-") {
+        throw new Error("वैध PDF शीर्षक आढळले नाही.");
+      }
+      const pdfjsLib = await import(PDF_BUILD + "pdf.min.mjs");
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_BUILD + "pdf.worker.min.mjs";
       const arrayBuffer = await file.arrayBuffer();
       const loadingTask = pdfjsLib.getDocument({
         data: arrayBuffer,
+        isEvalSupported: false,
+        enableXfa: false,
+        stopAtErrors: true,
+        useWorkerFetch: false,
         disableFontFace: false,
         useSystemFonts: true
       });
-      const pdfDoc = await loadingTask.promise;
-      return { type: "pdf", pdfDoc, numPages: pdfDoc.numPages };
+      try {
+        const pdfDoc = await loadingTask.promise;
+        return { type: "pdf", pdfDoc, numPages: pdfDoc.numPages };
+      } catch (error) {
+        await loadingTask.destroy().catch(() => {});
+        throw error;
+      }
     }
     return { type: "image", file, numPages: 1 };
   },
@@ -60,8 +73,8 @@ window.PDFSlicer = {
   },
 
   async renderPageToImage(docHandle, pageNum, options = {}) {
-    let scale = options.scale || 2.6;
-    const applyBinarize = options.binarize !== false;
+    let scale = options.scale ?? 260 / 72;
+    const applyBinarize = options.binarize === true;
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -79,12 +92,20 @@ window.PDFSlicer = {
 
         let viewport = pdfPage.getViewport({ scale });
         const pixels = viewport.width * viewport.height;
+        if (!Number.isFinite(pixels) || pixels <= 0 || scale <= 0) {
+          throw new Error("PDF पानाचा आकार अवैध आहे.");
+        }
         if (pixels > this.MAX_CANVAS_PIXELS) {
           const ratio = Math.sqrt(this.MAX_CANVAS_PIXELS / pixels);
           scale = scale * ratio;
           viewport = pdfPage.getViewport({ scale });
         }
 
+        // An extreme aspect ratio can exceed browser canvas limits even under 14 MP.
+        if (Math.max(viewport.width, viewport.height) > 32767 ||
+            Math.min(viewport.width, viewport.height) < 1) {
+          throw new Error("PDF पानाचे परिमाण समर्थित नाहीत.");
+        }
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
 
@@ -112,6 +133,7 @@ window.PDFSlicer = {
       const widthPx = canvas.width;
       const heightPx = canvas.height;
       const previewDataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      if (previewDataUrl === "data:,") throw new Error("पान रेंडर करता आले नाही.");
       const isBlank = this._detectBlankPage(ctx, widthPx, heightPx);
 
       if (applyBinarize && !isBlank) {
@@ -128,6 +150,7 @@ window.PDFSlicer = {
         heightPx,
         pageWidthPt,
         pageHeightPt,
+        effectiveDpi: docHandle.type === "pdf" ? Math.round(scale * 72) : null,
         effectiveScale: Number(scale.toFixed(3))
       };
     } finally {
@@ -283,14 +306,12 @@ window.PDFSlicer = {
 
   _detectBlankPage(ctx, width, height) {
     const imgData = ctx.getImageData(0, 0, width, height).data;
-    let darkPixels = 0;
-    const step = 16;
-    const totalSampled = Math.max(1, Math.floor(imgData.length / step));
-    for (let i = 0; i < imgData.length; i += step) {
-      const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
-      if (lum < 225) darkPixels++;
+    // Both input paths composite onto opaque white before this check.
+    for (let i = 0; i < imgData.length; i += 4) {
+      if (imgData[i] !== 255 || imgData[i + 1] !== 255 ||
+          imgData[i + 2] !== 255 || imgData[i + 3] !== 255) return false;
     }
-    return darkPixels / totalSampled < 0.0004;
+    return true;
   },
 
   _preprocessForDevanagari(ctx, width, height) {
@@ -306,6 +327,8 @@ window.PDFSlicer = {
       hist[lum]++;
     }
 
+    // A single intensity has no foreground/background split.
+    if (hist[gray[0]] === total) return;
     let sum = 0;
     for (let t = 0; t < 256; t++) sum += t * hist[t];
 
@@ -331,10 +354,8 @@ window.PDFSlicer = {
       }
     }
 
-    threshold = Math.max(95, Math.min(230, threshold));
-
     for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-      const val = gray[j] < threshold ? 0 : 255;
+      const val = gray[j] <= threshold ? 0 : 255;
       data[i] = val;
       data[i + 1] = val;
       data[i + 2] = val;

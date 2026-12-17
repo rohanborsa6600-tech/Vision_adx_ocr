@@ -8,12 +8,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/liquid-glass.css" />
 
-  <!-- PDF.js (Temporary Visual Image Rendering Only) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <!-- Tesseract.js v5 (Structured Word/Line/Block Marathi OCR) -->
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <!-- JSZip (Native OpenXML .docx Generator) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 </head>
 <body>
   <div class="ambient-backdrop"></div>
@@ -49,6 +47,11 @@
       </div>
 
       <div class="option-toggles">
+        <label>
+          <input type="checkbox" id="persistSession" autocomplete="off" />
+          या ब्राउझरमध्ये फाइलची नावे व मजकूर कायम जतन करा (कूटबद्ध नाही)
+        </label>
+        <button type="button" class="mini-btn" id="clearSession">जतन केलेले सत्र मिटवा</button>
         <label>
           <input type="checkbox" id="binarizeToggle" />
           Otsu Contrast Boost (स्पष्ट देवनागरी OCR साठी)
@@ -115,6 +118,7 @@
         <div class="editor-box">
           <div class="box-label">
             <span>Editable Marathi Unicode Elements</span>
+            <button type="button" class="mini-btn" id="showRaw">मूळ OCR पहा</button>
             <span id="auditBadge" style="color:var(--accent-teal);">Word & Apple Pages Ready</span>
           </div>
           <textarea id="ocrTextEditor" placeholder="OCR सुरू झाल्यावर इथे Headings (#), Tables (| |) व परिच्छेद संपादनयोग्य स्वरूपात दिसतील..."></textarea>

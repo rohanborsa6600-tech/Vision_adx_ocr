@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <title>VISION ADX • Option A Automated QA Test Suite</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="../js/shree-dev-adapter.js"></script>
   <script src="../js/marathi-audit.js"></script>
   <script src="../js/pdf-slicer.js"></script>
@@ -140,6 +140,82 @@
       try { window.PDFSlicer.validateFile(new File(["abc"], "bad.exe", { type: "application/x-msdownload" })); }
       catch (e) { rejectedExe = true; }
       assert("PDFSlicer rejects unsupported file type", rejectedExe);
+
+      // Phase 1: boundary pixels, opaque white, and degenerate histograms.
+      for (const shade of [0, 95, 195, 254, 255]) {
+        ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+        ctx.fillRect(0, 0, 300, 150);
+        assert("Blank iff white: " + shade,
+          PDFSlicer._detectBlankPage(ctx, 300, 150) === (shade === 255));
+        PDFSlicer._preprocessForDevanagari(ctx, 300, 150);
+        assert("Uniform image unchanged: " + shade,
+          ctx.getImageData(0, 0, 300, 150).data.every((v, i) => v === (i % 4 === 3 ? 255 : shade)));
+      }
+      ctx.fillStyle = "rgb(255,254,255)";
+      ctx.fillRect(299, 149, 1, 1);
+      assert("Single faint last pixel triggers OCR", !PDFSlicer._detectBlankPage(ctx, 300, 150));
+      PDFSlicer._preprocessForDevanagari(ctx, 300, 150);
+      assert("Low contrast threshold keeps the darker class",
+        ctx.getImageData(299, 149, 1, 1).data[0] === 0 &&
+        ctx.getImageData(0, 0, 1, 1).data[0] === 255);
+
+      const raw = "# काेणाचे\n| अॅप |\n\nश्री\u200b";
+      const literal = LayoutAnalyzer.analyzePage({ text: raw, lines: [] }, {});
+      assert("Raw punctuation, Unicode and empty lines survive", literal.plainText === raw &&
+        literal.elements.map(p => p.runs[0].text).join("\n") === raw);
+      assert("Missing confidence is unknown", literal.report.avgConfidence === null);
+      assert("Empty OCR ignores even an engine score of 100",
+        LayoutAnalyzer.analyzePage({ text: "", confidence: 100 }, {}).report.avgConfidence === null);
+      assert("Measured zero survives", LayoutAnalyzer.analyzePage({ text: "अ", confidence: 0 }, {})
+        .report.avgConfidence === 0);
+      const partial = LayoutAnalyzer.analyzePage({
+        text: "शासन\nश्री", lines: [
+          { text: "शासन", bbox: { x0: 0, x1: 30, y0: 0, y1: 10 } },
+          { text: "श्री" }
+        ]
+      }, {});
+      assert("Partial coordinates retain both lines", partial.plainText === "शासन\nश्री");
+      assert("Incomplete word boxes retain line", LayoutAnalyzer.analyzePage({
+        lines: [{ text: "काेणाचे", words: [{ text: "काे" }],
+          bbox: { x0: 0, x1: 30, y0: 0, y1: 10 } }]
+      }, {}).plainText.includes("काेणाचे"));
+      assert("Word-only fallback", LayoutAnalyzer.analyzePage({
+        words: [{ text: "श्री" }, { text: "ज्ञानेश्वर" }]
+      }, {}).plainText === "श्री ज्ञानेश्वर");
+      assert("Audit does not apply normalization", MarathiAudit.analyze(raw).normalizedText === raw);
+      const repeated = "दु:ख दु:ख";
+      assert("Accept only selected occurrence", MarathiAudit.applySuggestion(repeated,
+        MarathiAudit.analyze(repeated).suggestions[1]) === "दु:ख दुःख");
+
+      const literalZip = await JSZip.loadAsync(await DocxBuilder.buildDocxBlob([literal, noText, fallback]));
+      const xml = await literalZip.file("word/document.xml").async("string");
+      assert("DOCX preserves literal raw runs", xml.includes("# काेणाचे") &&
+        xml.includes("| अॅप |") && xml.includes("श्री\u200b"));
+      assert("DOCX retains middle blank page and last text",
+        (xml.match(/w:type="page"/g) || []).length === 2 && xml.includes("श्रीक्षेत्र"));
+
+      let badHeader = false;
+      try { await PDFSlicer.openDocument(new File(["not a PDF"], "fake.pdf")); }
+      catch (error) { badHeader = error.message.includes("शीर्षक"); }
+      assert("Invalid PDF signature fails before loading PDF.js", badHeader);
+
+      assert("Paragraph-only OCR fallback", LayoutAnalyzer.analyzePage({
+        paragraphs: [{ text: "ज्ञानेश्वर" }, { text: "श्रीक्षेत्र" }]
+      }, {}).plainText === "ज्ञानेश्वर\nश्रीक्षेत्र");
+      assert("Block-only OCR fallback", LayoutAnalyzer.analyzePage({
+        blocks: [{ text: "श्री" }]
+      }, {}).plainText === "श्री");
+      const mismatch = LayoutAnalyzer.analyzePage({ text: "शासन आणि भाषा",
+        lines: [{ text: "शासन", bbox: {x0:0, x1:20, y0:0, y1:10} }]
+      }, {});
+      assert("Missing line content triggers full fallback", mismatch.plainText === "शासन आणि भाषा");
+
+      let invalidXmlBlocked = false;
+      try { await DocxBuilder.buildDocxBlob(["अ\u0001ब"]); }
+      catch (error) { invalidXmlBlocked = error.message.includes("XML"); }
+      assert("Reject invalid XML without silently deleting text", invalidXmlBlocked);
+      assert("Valid supplementary characters survive XML escaping",
+        DocxBuilder.sanitizeXmlText("मराठी 📖 &") === "मराठी 📖 &amp;");
 
       log.push(`\nSUMMARY: Total=${passed + failed}, Passed=${passed}, Failed=${failed}`);
       document.getElementById("out").textContent = log.join("\n");
