@@ -7,15 +7,19 @@ No build or backend OCR service is required.
 
 ## Processing and review
 
-- The browser reads files locally. PDF.js 6.5.438 and its matching module worker
-  load on first PDF use. Tesseract.js v5 runs Marathi-first OCR in a local worker.
-  Hindi and English are opt-in. JSZip packages WordprocessingML locally. The network is still
-  needed for jsDelivr scripts, workers and language data. Google Fonts is optional.
-  Third-party scripts run with page privileges. This is not an offline or independently
-  security-certified installation.
+- This is an online static application. Serve the app, CSS, JS and vendor files
+  from the same trusted HTTPS origin. Use loopback only for local testing.
+  There is no upload endpoint or offline PWA. Do not publish tests, reports,
+  Git data or recovery archives. See [Phase 3 measurements](PHASE3-MR.md).
+- The browser reads documents locally. PDF.js 6.5.438 and its matching worker,
+  Tesseract.js 5.1.1 and its LSTM WASM core, JSZip, Noto Sans Devanagari and
+  the three standard languages are first-party static assets. Verify the
+  [dependency manifest](vendor/README.md) before serving. Fast and Best
+  still use jsDelivr for integrity-pinned model bytes. That host sees
+  request metadata including the client's IP and selected model.
 - Files are limited to 100 MiB each and the queue holds up to five. PDFs must
   start with `%PDF-`. Strict parsing may reject damaged PDFs. PDF rendering uses
-  the selected DPI divided by 72, with a 14 megapixel canvas cap. The inspector
+  the selected DPI divided by 72, with a mode-specific canvas cap. The inspector
   shows the effective DPI for the rendered page. The selector applies to the
   next document or a retry. Image resizing is independent of PDF DPI.
 - Only a completely white, opaque rendered canvas skips recognition. Otsu
@@ -35,15 +39,46 @@ No build or backend OCR service is required.
   original, retry or manually transcribe the page. A nonwhite page containing
   only graphics may still require review. Export before closing the tab.
 
-## Phase 2.1 OCR controls
+## Phase 3 resource controls
+
+| Mode | Initial PDF DPI | Canvas cap | Preview cap | Default batch | Figure budget per job |
+|---|---:|---:|---:|---:|---:|
+| Low Memory | 220 | 4.8 MP | 0.48 MP | 5 | 16 MiB |
+| Balanced | 260 | 14 MP | 1 MP | 10 | 48 MiB |
+| High Performance | 300 | 14 MP | 1.6 MP | 25 | 80 MiB |
+
+Coarse pointers, mobile user agents, touch-capable Macs, or constrained
+hardware hints favor Low Memory. Other devices start Balanced. Selecting a
+mode resets DPI and batch presets, which can then be overridden. All modes
+process one page and run at most one OCR worker at a time. At batch boundaries
+the PDF cache is cleaned. Low and Balanced recycle the OCR worker. High keeps
+the same worker across batches. It can be slower on some devices.
+
+Pause finishes the page in progress, then closes the document. Resume uses
+the next unfinished page and the original settings while the tab remains
+alive. Removing a queue entry with ✕ discards that job and cancels active
+recognition. Allow opening and worker initialization to settle. Retry failed
+pages from the inspector. For a model or document error use the queue's retry
+control. Failure to retain figures within the budget marks a page incomplete.
+Consider smaller documents or explicitly retry without figures if acceptable.
+
+The app retains the source File, a single active preview, per-page text,
+choices, structure and extracted figure blobs. Revisiting a page can require
+another local render. Text and export memory grow with document content.
+Browser decoders, PDF.js, WASM, ZIP buffers and tab overhead are outside
+the pixel budget. The caps do not guarantee that the OS will keep a tab
+alive. After a reload or crash, source files and in-flight work must be
+reopened. Optional saved content cannot resume an interrupted document.
+
+## OCR controls
 
 Open **मराठी OCR • भाषा व मांडणी** before adding a file. A document uses
 the settings captured at the start of processing. A retry reads the current
 controls. The default uses Marathi integer weights from the Tesseract.js
 language package. Fast and Best load the matching upstream Tesseract
-`tessdata_fast` or `tessdata_best` files at tag 4.1.0. These two options bypass
-the language-only IndexedDB model cache, so switching back can require another
-download. Only one worker is active. A model name does not guarantee a better
+`tessdata_fast` or `tessdata_best` files at tag 4.1.0. All three model families bypass
+the language-only IndexedDB model cache. A restart can require another
+download. Only one OCR worker is active. A model name does not guarantee a better
 reading. Select English for mixed documents.
 
 Automatic layout uses ink projections on a small copy. The first read always
@@ -56,9 +91,9 @@ These are heuristics. They can mistake headings, noise or verse for other layout
 When indicated, a separate canvas tests rotation up to four degrees, local
 contrast or adaptive binarization, conservative smoothing and at most 2×
 magnification. The comparison budget is about 3.2 MP. At most two suspicious
-word crops per page get another read. Long documents keep reduced previews
-but OCR and figure extraction use the full render. Keep the original file for
-review. Retained previews and the WASM heap can still consume substantial memory.
+word crops per page get another read. OCR and figure extraction use the
+full bounded render. Keep the original file for review. The WASM heap can
+still consume substantial memory.
 
 For regular glyph grids or skewed paragraphs, automatic reading selection
 is on by default. Turn it off before importing to keep a nonempty first pass
@@ -84,6 +119,13 @@ word retries. Clear short readings can skip a crop. Do not assume the
 model or an alternative is correct.
 
 ## Privacy
+
+The HTML CSP permits same-origin scripts, WebAssembly and inline styles for
+the Liquid Glass UI. Dedicated workers have their own execution context.
+An HTTPS host should add HSTS, nosniff, no-referrer and frame-ancestors
+'none' via response headers. Serve model files with their original bytes.
+Keep other applications off this origin. No deployment was performed.
+Avoid browser extensions and third-party keyboards for sensitive files.
 
 Document persistence is off on each fresh page load. Enabling the storage
 checkbox explicitly allows unencrypted storage of filenames, text (including
@@ -163,3 +205,28 @@ Run `python tests/compare_engines.py MODEL_DIRECTORY` for the ten single-pass
 images and `python tests/profile_native.py MODEL_DIRECTORY` for the local
 251-page PDF. Append `--jobs 2 --pages 10` for two concurrent native jobs.
 These probes only process test fixtures. They do not serve HTTP requests.
+
+
+## Phase 3 verification
+
+Start the loopback server as above. Install PyMuPDF for the additional
+synthetic test. In addition to the original tests run:
+
+```sh
+python tests/browser_phase3.py /tmp/vision-phase3
+python tests/profile_browser.py /tmp/vision-phase3/run.json --mode balanced
+sha256sum -c vendor/SHA256SUMS
+```
+
+The profiler uses the 251-page fixture at 220 DPI by default and stores the
+actual DOCX beside the metrics. It also accepts the first N pages of that
+same fixture via `--pdf FILE --pages N`. Omit `--mode` against the historical
+Phase 2.1 checkout. Each browser harness accepts `--url`. The CSP-safe wait
+helper polls the original predicates through Playwright without enabling
+JavaScript string evaluation in the application.
+
+To validate real Writer rendering with a local LibreOffice installation
+and PyMuPDF, first generate the browser test artifacts, then run
+`python tests/render_docx.py /tmp/vision-phase3/pdf /tmp/vision-phase3/{edited,heavy,run}.docx`
+in Bash. The check compares the fixture's rendered page count and blank
+positions with its DOCX XML. Other documents may reflow in different readers.

@@ -1,0 +1,7 @@
+run,pages,effective_dpi,total_s,recognition_s,calls,peak_pss_mib,workers_created,max_live_ocr_workers,retained_previews,docx_check_s,blank,export_complete
+base251,251,220,391.22,312.73,453,1354.8,1,1,251,0.231,25,True
+low1,1,220,4.41,1.98,3,471.3,1,1,1,0.214,0,True
+low10,10,220,28.39,21.57,18,576.5,2,1,1,0.187,1,True
+low50,50,220,99.15,81.17,90,934.2,10,1,1,0.192,5,True
+low100,100,220,183.71,148.59,180,1158.6,20,1,1,0.197,10,True
+verified251,251,220,481.51,389.98,453,1295.6,51,1,1,0.293,25,True

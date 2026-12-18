@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psutil
 import regex
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 from browser_phase1 import CORPUS, check_download
@@ -85,7 +86,7 @@ def benchmark(page, args):
             mark = len(samples)
             start = time.perf_counter()
             page.set_input_files("#fileInput", folder / (name + ".png"))
-            page.wait_for_function("state.queue.length === 1 && !state.isProcessing", timeout=180000)
+            wait_until(page, "state.queue.length === 1 && !state.isProcessing", timeout=180000)
             ms = round(1000 * (time.perf_counter() - start))
             info = page.evaluate("""() => {
               const item = state.queue[0], p = item.pages[0];

@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 CORPUS = Path(__file__).parent / "corpus"
@@ -87,7 +88,7 @@ def check_controls(page, url):
       LocalOCREngine.recognizePage = async () => {throw Error('test failure')};
     }""")
     page.set_input_files("#fileInput", CORPUS / "clean.png")
-    page.wait_for_function("state.queue[0]?.status === 'review'")
+    wait_until(page, "state.queue[0]?.status === 'review'")
     page.click("#downloadDocxBtn")
     assert "सर्व पाने" in dialogs.pop()
     literal = "# काेणाचे\n| भाषा |\nश्री"
@@ -95,7 +96,7 @@ def check_controls(page, url):
       LocalOCREngine.recognizePage = async () => ({text, lines:[], confidence:81});
     }""", literal)
     page.click("#retryPageBtn")
-    page.wait_for_function("canExport(state.queue[0])")
+    wait_until(page, "canExport(state.queue[0])")
     page.click("#runAuditBtn")
     assert page.input_value("#ocrTextEditor") == literal
     check_download(page, [literal])
@@ -119,7 +120,7 @@ def check_live(page, url, stress):
     cases = json.loads((CORPUS / "cases.json").read_text(encoding="utf-8"))
     for case in cases:
         page.set_input_files("#fileInput", CORPUS / (case["name"] + ".png"))
-        page.wait_for_function("state.queue.length && !state.isProcessing", timeout=120000)
+        wait_until(page, "state.queue.length && !state.isProcessing", timeout=120000)
         result = page.evaluate("state.queue[0].pages[0]")
         assert not result["error"] and result["isBlank"] == (not case["text"])
         assert bool(result["rawText"].strip()) == bool(case["text"])
@@ -131,14 +132,14 @@ def check_live(page, url, stress):
     print("PASS: ten PNG imports and editable DOCX downloads")
     page.select_option("#dpiSelect", "220")
     page.set_input_files("#fileInput", CORPUS / "stress-251.pdf")
-    page.wait_for_function("state.queue[0]?.pages.length > 0 || state.queue[0]?.status === 'error'",
+    wait_until(page, "state.queue[0]?.pages.length > 0 || state.queue[0]?.status === 'error'",
                            timeout=120000)
     assert page.evaluate("state.queue[0].totalPages") == 251
     assert page.evaluate("state.queue[0].pages[0].effectiveDpi") == 220
     assert not page.evaluate("canExport(state.queue[0])")
     print("PASS: real PDF.js worker, page count, DPI and incomplete export guard")
     if stress:
-        page.wait_for_function("!state.isProcessing", timeout=1800000)
+        wait_until(page, "!state.isProcessing", timeout=1800000)
         rows = page.evaluate("state.queue[0].pages.map(p => [p.pageNum,p.rawText,p.isBlank])")
         assert len(rows) == 251 and page.evaluate("canExport(state.queue[0])")
         for i, (number, text, blank) in enumerate(rows, 1):

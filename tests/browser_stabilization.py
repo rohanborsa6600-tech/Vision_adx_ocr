@@ -4,6 +4,7 @@ import shutil
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 from browser_phase1 import CORPUS, W, check_download
@@ -74,7 +75,7 @@ def check_logic(page):
 
 def load(page, path):
     page.set_input_files("#fileInput", path)
-    page.wait_for_function("state.queue.length === 1 && !state.isProcessing", timeout=120000)
+    wait_until(page, "state.queue.length === 1 && !state.isProcessing", timeout=120000)
     assert page.evaluate("canExport(state.queue[0])")
     return page.evaluate("state.queue[0].pages[0].rawText")
 
@@ -96,7 +97,7 @@ def run(page, url):
     assert "दोन्ही वाचनांत वेगळी" in page.inner_text("#reportWarnings")
     page.locator("#queueList button", has_text="दोन्ही वाचने").click()
     page.click("#toggleNumbers")
-    page.wait_for_function("numberCrop.width > 0 && numberCrop.height > 0")
+    wait_until(page, "numberCrop.width > 0 && numberCrop.height > 0")
     assert "२९%" in page.locator("#numberRows option").first.text_content()
     assert "२५%" in page.inner_text("#numberText")
     assert page.evaluate("""() => {

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 
 from PIL import Image, ImageDraw, ImageFont
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 from benchmark_phase2 import errors, summarize
@@ -57,7 +58,7 @@ def run(page, url):
     for name, family, angle, stride, lines in CASES:
         page.set_input_files("#fileInput", {"name": name + ".png", "mimeType": "image/png",
                                             "buffer": render(family, angle, stride, lines)})
-        page.wait_for_function("state.queue.length && !state.isProcessing", timeout=120000)
+        wait_until(page, "state.queue.length && !state.isProcessing", timeout=120000)
         assert page.evaluate("canExport(state.queue[0])")
         raw = page.evaluate("state.queue[0].pages[0].rawText")
         check_download(page, [raw])

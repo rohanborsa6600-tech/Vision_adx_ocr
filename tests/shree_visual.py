@@ -5,6 +5,7 @@ import json
 import shutil
 
 from PIL import Image, ImageEnhance, ImageFilter
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 from browser_phase1 import CORPUS
@@ -33,7 +34,7 @@ def run(tab, url):
             tab.set_input_files("#fileInput", {
                 "name": "visual.png", "mimeType": "image/png", "buffer": data.getvalue()
             })
-            tab.wait_for_function("state.queue.length && !state.isProcessing", timeout=120000)
+            wait_until(tab, "state.queue.length && !state.isProcessing", timeout=120000)
             result = tab.evaluate("state.queue[0].pages[0]")
             assert not result["error"] and not result["isBlank"]
             text = result["rawText"].strip()

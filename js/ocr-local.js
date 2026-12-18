@@ -1,4 +1,6 @@
 // One local WASM worker. Select whole readings only. Word edits require consent.
+const workerURL = new URL("model-worker.js", document.currentScript.src);
+const engineURL = new URL("../vendor/ocr", workerURL).href;
 window.LocalOCREngine = {
   worker: null,
   key: "",
@@ -15,6 +17,11 @@ window.LocalOCREngine = {
     await this.release();
     status?.("स्थानिक OCR मॉडेल लोड होत आहे…");
     const config = {
+      workerPath: workerURL.href,
+      workerBlobURL: false,
+      corePath: engineURL,
+      langPath: engineURL,
+      cacheMethod: "none",
       logger: m => {
         if (m.status === "recognizing text") {
           this.status?.(`OCR स्कॅनिंग: ${Math.round(m.progress * 100)}%`);
@@ -27,7 +34,18 @@ window.LocalOCREngine = {
       // Tesseract.js defaults to a language-only cache key across model families.
       config.cacheMethod = "none";
     }
-    this.worker = await Tesseract.createWorker(languages, 1, config);
+    // Tesseract.js 5.1.1 signals loadLanguage failures through errorHandler
+    // without rejecting createWorker. Surface both failure channels to the queue.
+    try {
+      this.worker = await new Promise((resolve, reject) => {
+        config.errorHandler = reason => reject(new Error(String(reason)));
+        Tesseract.createWorker(languages, 1, config).then(resolve, reject);
+      });
+    } catch (cause) {
+      const failure = new Error("OCR मॉडेल उघडले नाही. कनेक्शन व फाइलची अखंडता तपासा.", { cause });
+      failure.name = "ModelLoadError";
+      throw failure;
+    }
     this.key = key;
   },
 
@@ -125,7 +143,7 @@ window.LocalOCREngine = {
   },
 
   async scan(source, options) {
-    const image = await OCRVision.decode(source);
+    const image = options.image || await OCRVision.decode(source);
     const info = OCRVision.analyze(image);
     const kind = Object.hasOwn(OCRVision.modes, options.kind) ? options.kind : info.kind;
     const single = ["character", "word", "line"].includes(kind);
@@ -144,8 +162,26 @@ window.LocalOCREngine = {
       if ((!shortClear || options.otsu) && (info.grid || single || info.faint || info.angle || !original.text.trim() || options.otsu ||
           (info.height && info.height < 18))) {
         const widen = info.grid && !options.otsu;
-        const canvas = widen ? OCRVision.expandGrid(image, info.grid) :
-          OCRVision.crop(image, region, info.height < 24 ? 2 : 1, info.angle);
+        // Grid resampling is sensitive to canvas vs decoded PNG interpolation.
+        // Retain the Phase 2.1 PNG path for this comparison only.
+        let canvas;
+        if (widen && options.image) {
+          // On small devices let drawImage decode on demand, avoiding a
+          // speculative full-resolution decode before the grid canvas exists.
+          const decoded = options.mode === "low"
+            ? await PDFSlicer._loadImageFile(source)
+            : await OCRVision.decode(source);
+          try {
+            const grid = OCRVision.analyze(decoded).grid;
+            if (!grid) return original;
+            canvas = OCRVision.expandGrid(decoded, grid);
+          } finally {
+            decoded.removeAttribute("src");
+          }
+        } else {
+          canvas = widen ? OCRVision.expandGrid(image, info.grid) :
+            OCRVision.crop(image, region, info.height < 24 ? 2 : 1, info.angle);
+        }
         if (options.otsu) {
           PDFSlicer._preprocessForDevanagari(canvas.getContext("2d"), canvas.width, canvas.height);
         } else if (!widen && !straighten) {
@@ -243,16 +279,27 @@ window.LocalOCREngine = {
     const generation = this.generation;
     const run = async () => {
       for (let attempt = 0; attempt < 2; attempt++) {
-        if (generation !== this.generation) throw new Error("प्रक्रिया रद्द केली.");
+        const cancelled = () => generation !== this.generation || options.signal?.aborted;
+        if (cancelled()) throw new DOMException("प्रक्रिया रद्द केली.", "AbortError");
+        let abort, timer;
         try {
           this.status = status;
           await this.init(options, status);
-          return await this.scan(source, options);
+          if (cancelled()) throw new DOMException("प्रक्रिया रद्द केली.", "AbortError");
+          // Terminating a WASM worker need not settle its pending recognize promise.
+          const interrupted = new Promise((_, reject) => {
+            abort = () => reject(new DOMException("प्रक्रिया रद्द केली.", "AbortError"));
+            options.signal?.addEventListener("abort", abort, {once:true});
+            timer = setTimeout(() => reject(new Error("OCR वेळमर्यादा संपली.")), 180000);
+          });
+          return await Promise.race([this.scan(source, options), interrupted]);
         } catch (error) {
           await this.release();
-          if (attempt) throw error;
+          if (attempt || cancelled()) throw error;
           status?.("OCR पुन्हा प्रयत्न करत आहे…");
         } finally {
+          clearTimeout(timer);
+          if (abort) options.signal?.removeEventListener("abort", abort);
           this.status = null;
         }
       }

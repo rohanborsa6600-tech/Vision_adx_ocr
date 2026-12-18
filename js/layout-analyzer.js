@@ -43,7 +43,7 @@ window.LayoutAnalyzer = {
     const figures = extractedFigures.map(fig => {
       const inches = Math.min(5.8, Math.max(0.8, fig.widthPx / pxPerPt / 72));
       return {
-        type: "image", y0: fig.bbox.y0, y1: fig.bbox.y1, dataUrl: fig.dataUrl,
+        type: "image", y0: fig.bbox.y0, y1: fig.bbox.y1, dataUrl: fig.dataUrl, blob: fig.blob,
         widthEmu: Math.round(inches * 914400),
         heightEmu: Math.round(inches * fig.heightPx / Math.max(1, fig.widthPx) * 914400),
         align: "center"
@@ -457,8 +457,10 @@ window.LayoutAnalyzer = {
 
   literalParagraphs(text) {
     if (!text) return [];
+    // Each raw newline is already an explicit paragraph, including blank lines.
+    // Extra 6 pt gaps can push the final page break onto a blank sheet in Writer.
     return text.split(/\r\n?|\n/).map(line => ({
-      type: "paragraph", style: "Normal", align: "left", fontPt: 12,
+      type: "paragraph", style: "Normal", align: "left", fontPt: 12, spaceAfterTwips: 40,
       runs: [{ text: line, bold: false, italic: false }]
     }));
   },

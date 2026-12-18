@@ -58,17 +58,17 @@ window.DocxBuilder = {
   _buildParagraphXml(el) {
     const pPrParts = [];
     if (el.style && el.style !== "Normal") {
-      pPrParts.push(`<w:pStyle w:val="${el.style}"/>`);
+      pPrParts.push(`<w:pStyle w:val="${this.sanitizeXmlText(String(el.style))}"/>`);
     }
     if (el.align && el.align !== "left") {
-      pPrParts.push(`<w:jc w:val="${el.align}"/>`);
+      pPrParts.push(`<w:jc w:val="${this.sanitizeXmlText(String(el.align))}"/>`);
     }
     const before = el.spaceBeforeTwips || 0;
     const after = el.spaceAfterTwips !== undefined ? el.spaceAfterTwips : 120;
-    pPrParts.push(`<w:spacing w:before="${before}" w:after="${after}" w:line="276" w:lineRule="auto"/>`);
+    pPrParts.push(`<w:spacing w:before="${this.sanitizeXmlText(String(before))}" w:after="${this.sanitizeXmlText(String(after))}" w:line="276" w:lineRule="auto"/>`);
 
     if (el.firstLineIndentTwips && el.firstLineIndentTwips > 0) {
-      pPrParts.push(`<w:ind w:firstLine="${el.firstLineIndentTwips}"/>`);
+      pPrParts.push(`<w:ind w:firstLine="${this.sanitizeXmlText(String(el.firstLineIndentTwips))}"/>`);
     }
 
     const runsXml = (el.runs || []).map((r) => this._buildRunXml(r, el.fontPt || 12)).join("");
@@ -77,7 +77,7 @@ window.DocxBuilder = {
 
   _buildTableXml(el) {
     const colWidths = el.colWidthsTwips || [];
-    const gridCols = colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join("");
+    const gridCols = colWidths.map((w) => `<w:gridCol w:w="${this.sanitizeXmlText(String(w))}"/>`).join("");
 
     const rowsXml = (el.rows || [])
       .map((row) => {
@@ -88,7 +88,7 @@ window.DocxBuilder = {
               { text: cell.text || "", bold: Boolean(cell.bold), italic: false },
               11
             );
-            return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tcMar></w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="40"/></w:pPr>${runXml}</w:p></w:tc>`;
+            return `<w:tc><w:tcPr><w:tcW w:w="${this.sanitizeXmlText(String(w))}" w:type="dxa"/><w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tcMar></w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="40"/></w:pPr>${runXml}</w:p></w:tc>`;
           })
           .join("");
         return `<w:tr>${cellsXml}</w:tr>`;
@@ -99,7 +99,7 @@ window.DocxBuilder = {
   },
 
   _buildImageParagraphXml(rId, docPrId, widthEmu, heightEmu) {
-    return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="120"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:docPr id="${docPrId}" name="Figure ${docPrId}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="Figure${docPrId}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="120"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${this.sanitizeXmlText(String(widthEmu))}" cy="${this.sanitizeXmlText(String(heightEmu))}"/><wp:docPr id="${docPrId}" name="Figure ${docPrId}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="Figure${docPrId}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${this.sanitizeXmlText(String(widthEmu))}" cy="${this.sanitizeXmlText(String(heightEmu))}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
   },
 
   /**
@@ -130,7 +130,8 @@ window.DocxBuilder = {
 
     const bodyParts = [];
 
-    pagesInput.forEach((pageEntry, pageIdx) => {
+    for (const [pageIdx, pageEntry] of pagesInput.entries()) {
+      if (pageIdx && pageIdx % 10 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       if (typeof pageEntry === "string") {
         // Backward-compatible plain string mode
         const lines = pageEntry.split(/\r?\n/);
@@ -154,11 +155,13 @@ window.DocxBuilder = {
             bodyParts.push(this._buildParagraphXml(el));
           } else if (el.type === "table") {
             bodyParts.push(this._buildTableXml(el));
-          } else if (el.type === "image" && el.dataUrl) {
+          } else if (el.type === "image" && (el.blob || el.dataUrl)) {
             imgCounter++;
             const rId = `rIdImg${imgCounter}`;
             const fileName = `image${imgCounter}.png`;
-            mediaFolder.file(fileName, this._base64ToUint8Array(el.dataUrl));
+            // Stored entries with streamed ZIP data descriptors fail to open in Writer.
+            mediaFolder.file(fileName, el.blob || this._base64ToUint8Array(el.dataUrl),
+              { compression: "DEFLATE", compressionOptions: { level: 1 } });
             imageRels.push(
               `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${fileName}"/>`
             );
@@ -177,7 +180,7 @@ window.DocxBuilder = {
       if (pageIdx < pagesInput.length - 1) {
         bodyParts.push(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`);
       }
-    });
+    }
 
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -238,8 +241,8 @@ window.DocxBuilder = {
   <w:body>
     ${bodyParts.join("\n    ")}
     <w:sectPr>
-      <w:pgSz w:w="${pgW}" w:h="${pgH}"/>
-      <w:pgMar w:top="${margins.top}" w:right="${margins.right}" w:bottom="${margins.bottom}" w:left="${margins.left}"/>
+      <w:pgSz w:w="${this.sanitizeXmlText(String(pgW))}" w:h="${this.sanitizeXmlText(String(pgH))}"/>
+      <w:pgMar w:top="${this.sanitizeXmlText(String(margins.top))}" w:right="${this.sanitizeXmlText(String(margins.right))}" w:bottom="${this.sanitizeXmlText(String(margins.bottom))}" w:left="${this.sanitizeXmlText(String(margins.left))}"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
@@ -253,7 +256,8 @@ window.DocxBuilder = {
     return await zip.generateAsync({
       type: "blob",
       compression: "DEFLATE",
-      compressionOptions: { level: 6 },
+      streamFiles: true,
+      compressionOptions: { level: 3 },
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     });
   }

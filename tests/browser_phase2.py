@@ -3,6 +3,7 @@ import argparse
 import shutil
 from urllib.parse import urlsplit
 
+from browser_wait import wait_until
 from playwright.sync_api import sync_playwright
 
 from browser_phase1 import CORPUS, check_download
@@ -24,7 +25,7 @@ def run(tab, url):
         "name": "private-canary-958.png", "mimeType": "image/png",
         "buffer": (CORPUS / "shree0708.png").read_bytes()
     })
-    tab.wait_for_function("state.queue.length && !state.isProcessing", timeout=120000)
+    wait_until(tab, "state.queue.length && !state.isProcessing", timeout=120000)
     assert tab.evaluate("canExport(state.queue[0])")
     assert tab.evaluate("state.queue[0].pages[0].review.model") == "standard:mar+hin+eng"
     assert tab.evaluate("state.queue[0].pages[0].review.kind") == "word"
@@ -38,7 +39,7 @@ def run(tab, url):
     tab.uncheck("#binarizeToggle")
     tab.select_option("#ocrKind", "auto")
     tab.set_input_files("#fileInput", CORPUS / "letters0.png")
-    tab.wait_for_function("state.queue.length && !state.isProcessing", timeout=120000)
+    wait_until(tab, "state.queue.length && !state.isProcessing", timeout=120000)
     assert tab.evaluate("state.queue[0].pages[0].review.model") == "standard:mar"
     original = tab.input_value("#ocrTextEditor")
     raw = tab.evaluate("state.queue[0].pages[0].rawText")
