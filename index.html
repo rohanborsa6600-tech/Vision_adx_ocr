@@ -77,6 +77,10 @@
         </label>
         <button type="button" class="mini-btn" id="clearSession">जतन केलेले सत्र मिटवा</button>
         <label>
+          <input type="checkbox" id="selectReading" checked />
+          अक्षरतक्ता व तिरपे पान यांसाठी OCR वाचन आपोआप निवडा (पहिले वाचनही जतन होईल)
+        </label>
+        <label>
           <input type="checkbox" id="binarizeToggle" />
           Otsu पर्यायी वाचन
         </label>
@@ -119,6 +123,18 @@
       <div id="layoutReportBar" class="layout-report-bar" style="display:none;">
         <div class="report-chips" id="reportChips"></div>
         <div class="report-warnings" id="reportWarnings"></div>
+      </div>
+
+      <div id="numberReview" hidden style="min-width:0;overflow:hidden">
+        <button class="mini-btn" id="toggleNumbers" type="button" aria-expanded="false" aria-controls="numberBody">अंक, टक्केवारी, तारखा, रक्कम व जोडाक्षरे तपासा</button>
+        <div id="numberBody" hidden>
+          <label>पहिल्या OCR वाचनातील ओळ
+            <select id="numberRows" class="mini-btn" style="max-width:100%"></select>
+          </label>
+          <div style="overflow:auto"><canvas id="numberCrop" aria-label="मूळ ओळीचे मोठे चित्र"></canvas></div>
+          <small>संपादनापूर्वीचे OCR • मूळ चित्राशी तुलना करा</small>
+          <div id="numberText" style="max-height:12rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div>
+        </div>
       </div>
 
       <!-- Non-Destructive Marathi Audit Suggestions Drawer -->

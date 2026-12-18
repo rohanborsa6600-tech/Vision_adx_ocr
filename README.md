@@ -35,7 +35,7 @@ No build or backend OCR service is required.
   original, retry or manually transcribe the page. A nonwhite page containing
   only graphics may still require review. Export before closing the tab.
 
-## Phase 2 OCR controls
+## Phase 2.1 OCR controls
 
 Open **मराठी OCR • भाषा व मांडणी** before adding a file. A document uses
 the settings captured at the start of processing. A retry reads the current
@@ -60,13 +60,28 @@ word crops per page get another read. Long documents keep reduced previews
 but OCR and figure extraction use the full render. Keep the original file for
 review. Retained previews and the WASM heap can still consume substantial memory.
 
-Use **देवनागरी ऑडिट** to compare candidate readings. The script and confidence
-score is only a review hint. A nonempty first result stays authoritative until
-a user approves changes. Only when the complete first reading is empty can
-another pass supply the text, with a warning. A full-page replacement asks
-for confirmation and uses literal paragraphs. Word changes are offered only
-where the target is unambiguous. Check punctuation, numbers, tables, mixed
-scripts and rare conjuncts carefully. Raw OCR, NFC and editable text are separate.
+For regular glyph grids or skewed paragraphs, automatic reading selection
+is on by default. Turn it off before importing to keep a nonempty first pass
+as primary. The automatic mode compares two complete readings without a
+dictionary. It uses estimated confidence and warning counts with guards on
+line count, digit and currency patterns, and length. These guards cannot prove
+fidelity. An improved score can still hide worse characters. Otsu remains a
+comparison. Empty readings can be recovered with a warning.
+
+The queue button **दोन्ही वाचने तपासा** cycles through automatically selected
+pages. **मूळ OCR पहा** shows both first and selected raw text on these pages.
+The selected raw text, NFC and editable text are separate. The first pass is
+kept in review metadata when another is selected. The enlarged line inspector
+uses coordinates from the unprocessed render for recognized numbers and
+uncertain Devanagari clusters. It is limited by preview resolution and available
+boxes. Compare dates, prices and percentages with the source before export.
+A missed digit may never be flagged. The inspector does not validate values.
+
+**देवनागरी ऑडिट** offers whole-page alternatives with explicit confirmation.
+Selecting a different reading uses literal paragraphs. Word changes require
+acceptance and an unambiguous target. A competing page reading skips extra
+word retries. Clear short readings can skip a crop. Do not assume the
+model or an alternative is correct.
 
 ## Privacy
 
@@ -130,3 +145,21 @@ or OCR accuracy on unseen documents. Test representative scans and target
 devices separately.
 
 [दुसऱ्या टप्प्याचा मराठी अहवाल](PHASE2-MR.md)
+
+
+## Stabilization evidence
+
+See [Marathi implementation results](PHASE2.1-MR.md) and
+[the separate hosting study](HOSTING-MR.md). No server upload was added.
+Run the existing tests above and then `python tests/browser_stabilization.py`.
+For a separate four-page synthetic evaluation run
+`python tests/holdout_stabilization.py` with Noto Sans and Serif Devanagari
+installed in the Linux system font directory and Pillow built with RAQM.
+Both accept `--url`.
+
+For the optional Linux feasibility probes use a local directory containing
+`mar.traineddata` matching the standard model, Poppler and native Tesseract.
+Run `python tests/compare_engines.py MODEL_DIRECTORY` for the ten single-pass
+images and `python tests/profile_native.py MODEL_DIRECTORY` for the local
+251-page PDF. Append `--jobs 2 --pages 10` for two concurrent native jobs.
+These probes only process test fixtures. They do not serve HTTP requests.

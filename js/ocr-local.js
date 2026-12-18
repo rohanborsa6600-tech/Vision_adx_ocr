@@ -1,4 +1,4 @@
-// One local WASM worker. Alternate readings are proposals, never implicit edits.
+// One local WASM worker. Select whole readings only. Word edits require consent.
 window.LocalOCREngine = {
   worker: null,
   key: "",
@@ -43,7 +43,8 @@ window.LocalOCREngine = {
   spacing(word) {
     if (!Intl.Segmenter || !word.symbols?.length || !word.bbox ||
         !/^[\p{L}\p{M}\u200c\u200d]+$/u.test(word.text)) return "";
-    const segments = [...new Intl.Segmenter("mr").segment(word.text)];
+    this.segmenter ??= new Intl.Segmenter("mr");
+    const segments = [...this.segmenter.segment(word.text)];
     if (segments.length < 2 || word.symbols.map(s => s.text).join("") !== word.text) return "";
     const boundaries = new Set(segments.map(s => s.index));
     let result = "", offset = 0, last = null;
@@ -82,10 +83,45 @@ window.LocalOCREngine = {
     }
   },
 
-  // Scores prioritize review only. Never discard a nonempty competing reading.
+  // Compare complete engine readings. Never discard a nonempty competing reading.
   score(result) {
     if (!result.text.trim()) return -Infinity;
     return (result.confidence ?? 0) - this.flags(result.text).length * 8;
+  },
+
+  // The coordinates are from the untouched rendering, even for a deskewed reading.
+  verificationLines(lines, image) {
+    const selected = [];
+    for (const line of lines) {
+      if (!line?.bbox || !line.text) continue;
+      const numeric = /[0-9०-९₹%$€£]/u.test(line.text);
+      // Include uncertain clusters even when the model returned no digits at all.
+      const uncertain = line.words?.some(w => w.confidence < 85 &&
+        /[्ृॄॅॉँंःऱळङञऋॠ]/u.test(w.text));
+      if (!numeric && !uncertain) continue;
+      const { x0, x1, y0, y1 } = line.bbox;
+      if (![x0, x1, y0, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) continue;
+      selected.push({ text: line.text, numeric, x: x0 / image.width, y: y0 / image.height,
+        w: (x1 - x0) / image.width, h: (y1 - y0) / image.height });
+    }
+    return selected.sort((a, b) => Number(b.numeric) - Number(a.numeric));
+  },
+
+  canSelect(first, other) {
+    const length = s => s.replace(/\s/gu, "").length;
+    const rows = s => s.split(/\n/).filter(row => row.trim()).length;
+    const symbols = s => (s.match(/[0-9०-९₹%$€£]+/gu) || []).join(" ");
+    // A changed digit is flagged for visual review. Missing digits or currency
+    // symbols and clipped readings are grounds to keep the first pass.
+    const shape = s => symbols(s).replace(/[0-9]/gu, "#").replace(/[०-९]/gu, "@");
+    return shape(first) === shape(other) && length(other) >= length(first) * 0.97 &&
+      rows(other) >= rows(first);
+  },
+
+  regularGrid(grid) {
+    if (!grid || grid.strips.length < 3) return false;
+    const counts = grid.strips.map(row => row.parts.length);
+    return Math.min(...counts) >= 0.75 * Math.max(...counts);
   },
 
   async scan(source, options) {
@@ -95,20 +131,24 @@ window.LocalOCREngine = {
     const single = ["character", "word", "line"].includes(kind);
     // First read the complete original. A word box may omit tiny marks.
     const psm = single ? 6 : OCRVision.modes[kind];
+    // Decide segmentation by pixels alone, before seeing the text or confidence.
+    const chart = kind === "table" && this.regularGrid(info.grid);
+    const straighten = kind === "paragraph" && Math.abs(info.angle) >= 1;
     const original = await this.read(source, psm);
     const review = { kind, model: this.key, angle: info.angle, choices: [], flags: this.flags(original.text) };
     original.review = review;
-    const words = original.words.filter(w => w.text?.trim() && w.bbox);
+    review.visual = this.verificationLines(original.lines, image);
     try {
       const region = single && info.box;
-      if (info.grid || single || info.faint || info.angle || !original.text.trim() || options.otsu ||
-          (info.height && info.height < 18)) {
+      const shortClear = single && original.text.trim() && original.confidence >= 90;
+      if ((!shortClear || options.otsu) && (info.grid || single || info.faint || info.angle || !original.text.trim() || options.otsu ||
+          (info.height && info.height < 18))) {
         const widen = info.grid && !options.otsu;
         const canvas = widen ? OCRVision.expandGrid(image, info.grid) :
           OCRVision.crop(image, region, info.height < 24 ? 2 : 1, info.angle);
         if (options.otsu) {
           PDFSlicer._preprocessForDevanagari(canvas.getContext("2d"), canvas.width, canvas.height);
-        } else if (!widen) {
+        } else if (!widen && !straighten) {
           OCRVision.enhance(canvas, info.faint);
         }
         const result = await this.candidate(canvas, single ? OCRVision.modes[kind] : 6);
@@ -118,10 +158,29 @@ window.LocalOCREngine = {
         if (result.text.trim() && !available) {
           // The alternate has different coordinates. Keep its text, never reuse its boxes.
           review.firstText = original.text;
+          review.flags.push(...this.flags(result.text));
           review.flags.push("पर्यायी प्रतिमेतून मिळालेला मजकूर तपासा");
           return { ...result, lines: [], words: [], review };
         }
         if (result.text.trim() && original.text.trim() && result.text !== original.text) {
+          // Never patch characters or splice words. Keep both complete engine outputs.
+          // Reject a geometrically clipped or low-confidence alternate, even on a grid.
+          if ((chart || straighten) && !options.otsu && options.selectReading !== false &&
+              this.canSelect(original.text, result.text) &&
+              this.score(result) > this.score(original)) {
+            review.processing = chart ? "अक्षरतक्त्यातील अंतर" : "कलदुरुस्ती";
+            review.firstText = original.text;
+            const digits = s => s.replace(/[^0-9०-९₹%$€£]/gu, "");
+            if (digits(original.text) !== digits(result.text)) {
+              review.flags.push("अंक किंवा रक्कम दोन्ही वाचनांत वेगळी आहे. मूळ प्रतिमा तपासा.");
+            }
+            review.flags.push(...this.flags(result.text).filter(flag => !review.flags.includes(flag)));
+            review.flags.push(review.processing + " वापरले. दोन्ही वाचने मूळ OCR मध्ये तपासा.");
+            review.choices.push({ original: result.text, proposed: original.text,
+              reason: "प्रक्रियेपूर्वीचे पूर्ण वाचन", confidence: original.confidence, page: true });
+            // Transformed boxes must not be used for figure crops or invented layout.
+            return { ...result, lines: [], words: [], sourceLines: original.lines, review };
+          }
           const preferred = this.score(result) > this.score(original);
           const label = widen ? "अक्षरांतील अंतर" : "पर्यायी पान";
           review.choices.push({ original: original.text, proposed: result.text,
@@ -131,7 +190,13 @@ window.LocalOCREngine = {
 
       const mixed = /[\u0900-\u097f]/u.test(original.text);
       const suspects = [];
-      for (const word of words) {
+      const tableCell = kind === "table" && !info.grid;
+      // Narrow letters in rows with numbers may be misread digits. Use the row
+      // only to prioritize inspection, never to infer or substitute a value.
+      const numericRows = tableCell ? original.lines.filter(line =>
+        line.bbox && /[0-9०-९]/u.test(line.text)) : [];
+      for (const word of original.words) {
+        if (!word.text?.trim() || !word.bbox) continue;
         // Precise punctuation, numbers and ordinary high-confidence words are
         // especially vulnerable to false spacing suggestions.
         const spaced = info.grid || word.confidence < 60 ? this.spacing(word) : "";
@@ -139,18 +204,27 @@ window.LocalOCREngine = {
           review.choices.push({ original: word.text, proposed: spaced, reason: "अक्षरांमधील अंतर" });
         }
         const script = mixed && /[a-z]/i.test(word.text);
-        const complex = /[्ृॅँंःऱळङञ]/u.test(word.text);
-        if (script || this.flags(word.text).length || word.confidence < (complex ? 83 : 64)) {
-          suspects.push({ word, priority: (script ? 100 : 0) + (complex ? 25 : 0) - word.confidence });
+        const complex = /[्ृॄॅॉँंःऱळङञऋॠ]/u.test(word.text);
+        const { x0, x1, y0, y1 } = word.bbox;
+        const possibleDigit = tableCell && word.confidence < 85 && x1 - x0 <= (y1 - y0) * 2 &&
+          /^\p{L}\p{M}*\p{L}?$/u.test(word.text) && numericRows.some(({ bbox }) =>
+            bbox.y0 <= (y0 + y1) / 2 && bbox.y1 >= (y0 + y1) / 2);
+        if (possibleDigit || script || this.flags(word.text).length || word.confidence < (complex ? 83 : 64)) {
+          const priority = (possibleDigit ? 200 : 0) + (script ? 100 : 0) + (complex ? 25 : 0);
+          suspects.push({ word, priority: priority - word.confidence });
         }
       }
       suspects.sort((a, b) => b.priority - a.priority);
       if (suspects.length) review.flags.push(`${suspects.length} शब्द तपासा`);
-      for (const { word } of suspects.slice(0, 2)) {
+      // A page comparison already covers all regions. Avoid repeated expensive passes.
+      const budget = review.choices.some(c => c.page) ? 0 : 2;
+      for (const { word } of suspects.slice(0, budget)) {
         const canvas = OCRVision.crop(image, word.bbox, 2, 0, 320000);
-        OCRVision.enhance(canvas, false);
-        const one = Intl.Segmenter && [...new Intl.Segmenter("mr").segment(word.text)].length === 1;
-        const result = await this.candidate(canvas, one ? 10 : 8);
+        // A cell can be a short line, including digits read as letters.
+        if (!tableCell) OCRVision.enhance(canvas, false);
+        if (Intl.Segmenter) this.segmenter ??= new Intl.Segmenter("mr");
+        const one = this.segmenter && [...this.segmenter.segment(word.text)].length === 1;
+        const result = await this.candidate(canvas, tableCell ? 7 : one ? 10 : 8);
         const numeric = /\p{N}/u.test(word.text);
         if (result.text.trim() && result.text.trim() !== word.text &&
             (!numeric || /\p{N}/u.test(result.text)) &&

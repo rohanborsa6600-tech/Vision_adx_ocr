@@ -231,6 +231,7 @@ function ocrSettings() {
     kind: document.getElementById("ocrKind").value,
     hindi: document.getElementById("hinOCR").checked,
     english: document.getElementById("engOCR").checked,
+    selectReading: document.getElementById("selectReading").checked,
     otsu: binarizeToggle.checked
   };
 }
@@ -258,7 +259,7 @@ async function processSinglePage(item, pageNum, scale, settings = ocrSettings())
 
     if (extractFiguresToggle.checked && !state.abortRequested && !state.isPaused) {
       try {
-        const textBoxes = (ocrRes.lines || []).map(line => line?.bbox).filter(Boolean);
+        const textBoxes = (ocrRes.sourceLines || ocrRes.lines || []).map(line => line?.bbox).filter(Boolean);
         extractedFigures = await window.PDFSlicer.extractNonTextFigures(
           rendered.previewDataUrl, rendered.widthPx, rendered.heightPx, textBoxes
         );
@@ -486,6 +487,23 @@ function renderQueue() {
     card.appendChild(header);
     card.appendChild(track);
     card.appendChild(meta);
+    const changed = item.pages.filter(p => p?.review?.processing);
+    if (changed.length) {
+      const inspect = document.createElement("button");
+      inspect.className = "mini-btn";
+      inspect.type = "button";
+      inspect.textContent = "दोन्ही वाचने तपासा • पाने " + changed.length;
+      inspect.addEventListener("click", event => {
+        event.stopPropagation();
+        const current = state.activeItemId === item.id ? state.activePageIndex + 1 : 0;
+        const next = changed.find(p => p.pageNum > current) || changed[0];
+        state.activeItemId = item.id;
+        state.activePageIndex = next.pageNum - 1;
+        renderQueue();
+        updateInspector();
+      });
+      card.appendChild(inspect);
+    }
     queueList.appendChild(card);
   });
 }
@@ -554,7 +572,59 @@ function renderLayoutReport(pageObj) {
   }
 }
 
+// Create only the selected crop on demand. No extra images are stored with the page.
+function showNumbers(page) {
+  const panel = document.getElementById("numberReview");
+  const list = document.getElementById("numberRows");
+  const canvas = document.getElementById("numberCrop");
+  canvas.width = canvas.height = 0;
+  panel.hidden = true;
+  const toggle = document.getElementById("toggleNumbers");
+  const body = document.getElementById("numberBody");
+  body.hidden = true;
+  toggle.setAttribute("aria-expanded", "false");
+  list.onchange = toggle.onclick = null;
+  list.replaceChildren();
+  document.getElementById("numberText").textContent = "";
+  if (!page?.review?.visual?.length || !page.previewUrl) return;
+  const lines = page.review.visual;
+  panel.hidden = false;
+  const refresh = async () => {
+    if (body.hidden) {
+      canvas.width = canvas.height = 0;
+      return;
+    }
+    if (!list.length) {
+      lines.forEach((line, index) => list.add(new Option(line.text, index)));
+    }
+    const line = lines[list.selectedIndex];
+    if (!line) return;
+    // A changed reading need not have a one-to-one mapping to source lines.
+    document.getElementById("numberText").textContent = page.review.processing
+      ? page.rawText : line.text;
+    canvas.width = canvas.height = 0;
+    try { await pagePreviewImg.decode(); } catch { return; }
+    if (body.hidden || pagePreviewImg.src !== page.previewUrl || lines[list.selectedIndex] !== line) return;
+    const w = pagePreviewImg.naturalWidth, h = pagePreviewImg.naturalHeight;
+    const margin = Math.max(4, line.h * h * 0.25);
+    const x = Math.max(0, line.x * w - margin), y = Math.max(0, line.y * h - margin);
+    const width = Math.min(w - x, line.w * w + 2 * margin);
+    const height = Math.min(h - y, line.h * h + 2 * margin);
+    const zoom = Math.min(3, 3200 / width, 400 / height);
+    canvas.width = Math.ceil(width * zoom);
+    canvas.height = Math.ceil(height * zoom);
+    canvas.getContext("2d").drawImage(pagePreviewImg, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  };
+  list.onchange = refresh;
+  toggle.onclick = () => {
+    body.hidden = !body.hidden;
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    refresh();
+  };
+}
+
 function updateInspector() {
+  showNumbers();
   auditDrawer.style.display = "none";
   showDpi();
   const item = state.queue.find((q) => q.id === state.activeItemId);
@@ -598,6 +668,7 @@ function updateInspector() {
     pagePreviewImg.removeAttribute("src");
   }
 
+  showNumbers(pageObj);
   ocrTextEditor.value = pageObj.text;
   retryPageBtn.style.display = item.file ? "inline-block" : "none";
   renderLayoutReport(pageObj);
@@ -606,7 +677,11 @@ function updateInspector() {
 document.getElementById("showRaw").addEventListener("click", () => {
   const item = state.queue.find(q => q.id === state.activeItemId);
   const page = item?.pages[state.activePageIndex];
-  if (page) alert(page.rawText || "मूळ OCR मजकूर उपलब्ध नाही.");
+  if (!page) return;
+  const first = page.review?.firstText;
+  alert(first !== undefined
+    ? `प्रतिमेचे पहिले वाचन\n${first}\n\nप्रक्रियेनंतरचे OCR\n${page.rawText}`
+    : page.rawText || "मूळ OCR मजकूर उपलब्ध नाही.");
 });
 
 retryPageBtn.addEventListener("click", async () => {
@@ -710,7 +785,8 @@ document.getElementById("runAuditBtn").addEventListener("click", () => {
     const end = index + original.length;
     if (!choice.page && ((index && !/\s/.test(pageObj.text[index - 1])) ||
         (end < pageObj.text.length && !/\s/.test(pageObj.text[end])))) continue;
-    suggestions.push({ ...choice, original, index });
+    if (choice.page) suggestions.unshift({ ...choice, original, index });
+    else suggestions.push({ ...choice, original, index });
   }
   state.currentSuggestions = suggestions;
   renderAuditSuggestions();

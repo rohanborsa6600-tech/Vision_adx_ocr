@@ -151,9 +151,9 @@ window.OCRVision = {
   },
 
   // Widen existing clear gutters, retaining the original order and all source columns.
-  // OCR from this comparison canvas is always offered for review, never spliced into text.
+  // For a regular chart, separate adjacent short clusters by a full word gutter.
   expandGrid(image, { strips, scale, line }) {
-    const extra = Math.ceil(line * 0.6 / scale);
+    const extra = Math.ceil(line * 1.8 / scale);
     const width = image.width + extra * Math.max(...strips.map(row => row.parts.length));
     const ratio = Math.min(1, Math.sqrt(3200000 / (width * image.height)), 8192 / width);
     const canvas = this.canvas(width * ratio, image.height * ratio);

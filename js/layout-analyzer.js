@@ -181,7 +181,9 @@ window.LayoutAnalyzer = {
       allWords.sort((a, b) => a.bbox.x0 - b.bbox.x0);
 
       const cells = [];
-      const colGapThreshold = Math.max(medianLineHeightPx * 2.2, contentWidthPx * 0.06);
+      const colGapThreshold = ocrResult.review?.kind === "table"
+        ? Math.max(medianLineHeightPx * 1.25, contentWidthPx * 0.035)
+        : Math.max(medianLineHeightPx * 2.2, contentWidthPx * 0.06);
 
       allWords.forEach((w) => {
         const lastCell = cells[cells.length - 1];
@@ -230,11 +232,21 @@ window.LayoutAnalyzer = {
           i++;
         }
 
-        // Normalize cells to maxCols
+        // Align to the most complete row. A missing middle value must not move
+        // the following cells to the left. Match monotonically, without dropping text.
+        const anchors = tableRows.find(row => row.cells.length === maxCols).cells;
         const gridRows = tableRows.map((tr) => {
+          const aligned = new Array(maxCols);
+          let next = 0;
+          tr.cells.forEach((cell, index) => {
+            const limit = maxCols - (tr.cells.length - index);
+            while (next < limit && Math.abs(anchors[next + 1].x0 - cell.x0) <
+              Math.abs(anchors[next].x0 - cell.x0)) next++;
+            aligned[next++] = cell;
+          });
           const rowArr = [];
           for (let c = 0; c < maxCols; c++) {
-            const cell = tr.cells[c];
+            const cell = aligned[c];
             const txt = cell
               ? cell.words.map((w) => w.text).join(" ")
               : "";
