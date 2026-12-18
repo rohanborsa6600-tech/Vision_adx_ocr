@@ -1,0 +1,115 @@
+name: Verified Phase Pages release
+on:
+  push:
+    branches: [pages-release]
+    paths: [release-sha, publish-sha, pages-smoke.py, .github/workflows/pages.yml]
+
+permissions:
+  contents: read
+concurrency:
+  group: vision-adx-pages
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+      publish: ${{ steps.build.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test and stage exactly the selected commit
+        id: build
+        shell: bash
+        run: |
+          sha=$(cat release-sha)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse "$sha^{commit}")" = "$sha"
+          mkdir candidate public
+          git archive "$sha" | tar -x -C candidate
+          mkdir -p public/Vision_adx_ocr
+          cp -r candidate/index.html candidate/css candidate/js candidate/vendor public/Vision_adx_ocr/
+          printf '%s\n' "$sha" > public/Vision_adx_ocr/release.txt
+          (cd public/Vision_adx_ocr && sha256sum -c vendor/SHA256SUMS)
+          python -m pip install playwright pymupdf pillow
+          python -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/bin"
+          python -c 'from playwright.sync_api import sync_playwright; from pathlib import Path; import os; p=sync_playwright().start(); Path(os.environ["RUNNER_TEMP"],"bin","chromium").symlink_to(p.chromium.executable_path); p.stop()'
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          python -m http.server 8765 --bind 127.0.0.1 --directory public/Vision_adx_ocr &
+          python -m http.server 8766 --bind 127.0.0.1 --directory public &
+          trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8766/Vision_adx_ocr/ > /dev/null
+          python candidate/tests/browser_phase3.py "$RUNNER_TEMP/phase3" --url http://127.0.0.1:8765/
+          python -c 'import fitz; doc=fitz.open("candidate/tests/corpus/stress-251.pdf"); doc.select([0]); doc.save("smoke.pdf", garbage=4)'
+          python pages-smoke.py http://127.0.0.1:8766/Vision_adx_ocr/ smoke.pdf
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if test -f publish-sha && test "$(cat publish-sha)" = "$sha"; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public/Vision_adx_ocr
+  deploy:
+    needs: verify
+    if: needs.verify.outputs.publish == 'true'
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verify the live release marker and essential files
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_SHA: ${{ needs.verify.outputs.sha }}
+        shell: bash
+        run: |
+          for i in {1..12}; do
+            if test "$(curl -fsSL --max-time 15 "${URL%/}/release.txt")" = "$EXPECTED_SHA"; then
+              break
+            fi
+            sleep 5
+          done
+          test "$(curl -fsSL "${URL%/}/release.txt")" = "$EXPECTED_SHA"
+          for path in index.html css/liquid-glass.css js/app.js vendor/pdf/pdf.worker.min.mjs vendor/ocr/worker.min.js vendor/ocr/mar.traineddata.gz; do
+            curl -fsSL "${URL%/}/$path" -o /dev/null
+          done
+          printf 'Published [%s](%s)\n' "$EXPECTED_SHA" "$URL" >> "$GITHUB_STEP_SUMMARY"
+  verify-live:
+    needs: [verify, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify browser OCR and DOCX on the deployed HTTPS URL
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          [[ "$URL" == https://rohanborsa6600-tech.github.io/Vision_adx_ocr/ ]]
+          [[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          python -m pip install playwright pymupdf
+          python -m playwright install --with-deps chromium
+          git show "$SHA:tests/corpus/stress-251.pdf" > fixture.pdf
+          python -c 'import fitz; doc=fitz.open("fixture.pdf"); doc.select([0]); doc.save("smoke.pdf", garbage=4)'
+          python pages-smoke.py "$URL" smoke.pdf
+          printf 'Verified live commit `%s` with browser Marathi OCR and DOCX download.\n' "$SHA" >> "$GITHUB_STEP_SUMMARY"
