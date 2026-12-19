@@ -1,0 +1,16 @@
+{
+  "name": "vision-adx-ocr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "VISION ADX OCR — Marathi-first, fully local OCR to Unicode DOCX (rebuild foundation, Phase 1)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "lint": "node scripts/lint.mjs",
+    "test": "node --test tests/unit/",
+    "build": "node scripts/build.mjs",
+    "verify:integrity": "node scripts/verify-integrity.mjs",
+    "verify:fixtures": "node scripts/check-fixtures.mjs",
+    "check": "npm run lint && npm test && npm run verify:integrity && npm run verify:fixtures && npm run build"
+  }
+}

@@ -1,0 +1,19 @@
+# Roadmap (Phase 0–10)
+
+प्रत्येक phase: plan → implementation → tests → regression → docs →
+commit/push → remote/CI पडताळणी → मराठी अहवाल → **मंजुरीची प्रतीक्षा**.
+
+- Phase 0: audit ✅ · Phase 0.1: baseline (CER 5.62/WER 17.72 ऐतिहासिक) ✅
+- Phase 1: foundation, CI, manual deploy, security defaults (सुरू)
+- Phase 2: premium UI, import, preview, thumbnails, zoom
+- Phase 3: local OCR engine (Tesseract.js), model निवड मोजमाप, खरे पुस्तक scan
+- Phase 4: Marathi/Hindi/Sanskrit/English अचूकता; Sanskrit on-demand निर्णय
+- Phase 5: layout, tables, columns, reading order
+- Phase 6: Unicode DOCX export + ५-पट पडताळणी
+- Phase 7: accuracy optimization, benchmarking, regression
+- Phase 8: privacy/security/performance, मोठे दस्तऐवज
+- Phase 9: PWA, deployment, iPad Safari व cross-browser चाचणी
+- Phase 10: स्वतंत्र audit, release verification, production deployment
+
+लक्ष्य: प्रारंभी CER < 5%; प्रगत CER < 1% स्वच्छ दस्तऐवजांवर.
+100% दावा पुराव्याशिवाय कधीही नाही.
