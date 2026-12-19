@@ -17,6 +17,7 @@ import { OcrError, ErrorCodes } from '../core/errors.js';
 import { languageByCode } from '../core/config.js';
 import { preprocessGray, choosePsm, upscaleGray } from './preprocess.js';
 import { analyzeGrid, expandGrid, layoutPsm } from './grid.js';
+import { eraseRulings } from '../layout/layout.js';
 import { normalizeOcrResult, extractWords } from './result.js';
 import {
   mergeCandidates, rebuildText, pageNeedsCandidates, isGarbageWord,
@@ -100,6 +101,7 @@ export class TesseractOcrEngine extends OcrEngine {
     this.candidates = new Map(); // key -> worker, LRU, max 2 cached
     this.cancelled = false;
     this.busy = false;
+    this.cancelReject = null; // settles in-flight recognize on cancel
   }
 
   async createWorker(langs) {
@@ -160,7 +162,18 @@ export class TesseractOcrEngine extends OcrEngine {
     if (this.cancelled) {
       throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
     }
-    const { data } = await worker.recognize(canvasFactory(gray, width, height));
+    // Tesseract.js: terminating a worker does not settle a pending
+    // recognize() promise, so race it against cancellation (Phase 5
+    // 251-page smoke found the UI stuck after cancel).
+    const cancelled = new Promise((_, reject) => { this.cancelReject = reject; });
+    let data;
+    try {
+      ({ data } = await Promise.race([
+        worker.recognize(canvasFactory(gray, width, height)), cancelled,
+      ]));
+    } finally {
+      this.cancelReject = null;
+    }
     if (this.cancelled) {
       throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
     }
@@ -268,7 +281,12 @@ export class TesseractOcrEngine extends OcrEngine {
         });
       }
       const analysis = analyzeGrid(gray, width, height);
+      // Ruled tables: whiten ruling lines for recognition only; layout
+      // reconstruction uses the original image (Phase 5).
+      const deruled = eraseRulings(pre.gray, width, height);
+      if (deruled) pre.gray = deruled;
       let resolvedPsm = choosePsm(pre.stats, psm);
+      if (deruled && psm === 'auto') resolvedPsm = '6';
       if (psm === 'auto' && resolvedPsm === '3') {
         const layout = layoutPsm(analysis);
         if (layout) resolvedPsm = layout;
@@ -337,6 +355,10 @@ export class TesseractOcrEngine extends OcrEngine {
   /** Cancel: Tesseract has no soft cancel, terminate both workers. */
   async cancel() {
     this.cancelled = true;
+    if (this.cancelReject) {
+      this.cancelReject(new OcrError(
+        ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)'));
+    }
     await this.terminate();
   }
 

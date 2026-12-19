@@ -130,3 +130,23 @@ train/clinic/market/old_ovi 0 edits; marks 10→6, vowels 5→2.
   मर्यादित.
 - गती: corpus multipass ~40s/10 पाने, validation ~23s/18 (हे यंत्र,
   CPU-मर्यादित); single-pass ~10s/~5s. iPad Safari अपडताळलेली.
+
+
+## Phase 5 layout मोजमाप (2026-12-19, headless Chromium, खरा OCR)
+
+Harness: `scripts/layout-benchmark.mjs` (+ `--smoke`). Synthetic
+fixtures vendor font ने render केलेले, labelled synthetic — खऱ्या
+पुस्तकांची अचूकता नाही.
+
+- Layout fixtures: **20/20 checks pass** — दोन-स्तंभ (heading आधी,
+  डावा स्तंभ पूर्ण मग उजवा), heading/paragraph/list(3 items)/
+  footnote/page-number/header, ruled table 3×3 merged header
+  (colSpan 2, cell मजकूर बरोबर), quotation, repeated header.
+- Preserved market.png: whitespace table 4×3 ओळखला, completeness ✓.
+- प्रत्येक fixture वर completeness: सर्व शब्द नेमके एकदाच assigned.
+- OCR regression तपासणी (identical dataset/नियम, multipass):
+  corpus CER **3.32%**/WER 9.28%, validation CER **1.92%**/WER 6.32%
+  — Phase 4 शी identical, regression नाही.
+- Ruled-table recognition: ruling lines पुसल्याशिवाय cell मजकूर
+  जवळपास वाचला जात नव्हता (confidence ~42%); पुसल्यानंतर
+  confidence ~87% व cell मजकूर बरोबर (synthetic fixture).

@@ -56,3 +56,6 @@ footer{padding:0 1.25rem 1.5rem;color:var(--muted);font-size:.85rem}
 .ocr-note{color:var(--muted);font-size:.85rem;margin:.5rem 0 .25rem}
 .ocr-words{margin:.2rem 0;line-height:1.9}
 .ocr-words .low-conf{background:color-mix(in srgb,var(--error) 18%,transparent);border-bottom:2px solid var(--error);border-radius:3px;padding:0 .1em}
+#structure h3{margin:.8rem 0 .3rem;font-size:.95rem}
+.structure-list{margin:.3rem 0;padding-left:1.4rem;line-height:1.6;font-size:.9rem}
+.block-badge{display:inline-block;margin-right:.45rem;padding:.02rem .45rem;border:1px solid var(--border);border-radius:999px;font-size:.75rem;color:var(--muted);white-space:nowrap}

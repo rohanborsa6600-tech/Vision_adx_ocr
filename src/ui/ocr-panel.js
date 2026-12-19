@@ -4,6 +4,7 @@
 // Results live in memory only — never in web storage.
 import { TesseractOcrEngine, grayToCanvas, validateLanguages } from '../ocr/engine.js';
 import { LOW_CONFIDENCE } from '../ocr/result.js';
+import { buildPageStructure, buildDocumentStructure } from '../layout/layout.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -11,6 +12,7 @@ export function initOcrPanel({ viewer }) {
   const els = {
     runPage: $('ocr-btn'), runAll: $('ocr-all-btn'), cancel: $('ocr-cancel-btn'),
     retry: $('ocr-retry-btn'), copy: $('ocr-copy-btn'), download: $('ocr-download-btn'),
+    structureDownload: $('structure-download-btn'), outline: $('structure-outline'),
     text: $('ocr-text'), meta: $('ocr-meta'), highlight: $('ocr-highlight'),
     empty: $('ocr-empty'), mode: $('ocr-mode'), psm: $('ocr-psm'),
     progressWrap: $('progress-wrap'), progress: $('progress'),
@@ -20,6 +22,7 @@ export function initOcrPanel({ viewer }) {
   const results = new Map();   // page -> result
   const edits = new Map();     // page -> user-edited text
   const pageErrors = new Map();
+  const structures = new Map(); // page -> structured layout (Phase 5)
   let running = false;
   let cancelRequested = false;
   let shownPage = 1;
@@ -60,6 +63,7 @@ export function initOcrPanel({ viewer }) {
     els.cancel.disabled = !running;
     els.copy.disabled = !els.text.value;
     els.download.disabled = results.size === 0 && !els.text.value;
+    els.structureDownload.disabled = structures.size === 0;
   }
 
   function showPage(page) {
@@ -72,6 +76,7 @@ export function initOcrPanel({ viewer }) {
         ? `पान ${page}: OCR अयशस्वी — ${err} पुन्हा प्रयत्न करा.`
         : `पान ${page}: अजून OCR केलेले नाही.`;
       els.highlight.replaceChildren();
+      renderOutline(page);
       els.empty.hidden = Boolean(err);
     } else {
       els.empty.hidden = true;
@@ -90,6 +95,7 @@ export function initOcrPanel({ viewer }) {
         + ` · ${(result.ms / 1000).toFixed(1)}s`
         + (issues ? ` · Unicode तपासणी: ${issues} समस्या (मजकूर बदललेला नाही)` : ' · Unicode ठीक');
       renderHighlight(result);
+      renderOutline(page);
     }
     syncButtons();
   }
@@ -121,6 +127,45 @@ export function initOcrPanel({ viewer }) {
       p.append(span, document.createTextNode(' '));
     }
     els.highlight.appendChild(p);
+  }
+
+  const TYPE_LABEL = {
+    heading: 'शीर्षक', paragraph: 'परिच्छेद', list: 'यादी', quotation: 'उद्धरण',
+    footnote: 'तळटीप', header: 'मथळा', footer: 'तळमथळा',
+    'page-number': 'पान क्रमांक', table: 'तक्ता', illustration: 'चित्र',
+    unassigned: 'अवर्गीकृत',
+  };
+  function renderOutline(page) {
+    const s = structures.get(page);
+    els.outline.replaceChildren();
+    if (!s) {
+      const p = document.createElement('p');
+      p.className = 'ocr-note';
+      p.textContent = 'OCR नंतर रचना इथे दिसेल.';
+      els.outline.appendChild(p);
+      return;
+    }
+    const meta = document.createElement('p');
+    meta.className = 'ocr-note';
+    meta.textContent = `स्तंभ: ${s.columns} · गट: ${s.blocks.length}`
+      + ` · शब्द पूर्णता: ${s.completeness.assignedWords}/${s.completeness.totalWords}`
+      + (s.completeness.ok ? ' ✓' : ' ⚠');
+    els.outline.appendChild(meta);
+    const ol = document.createElement('ol');
+    ol.className = 'structure-list';
+    for (const b of s.blocks) {
+      const li = document.createElement('li');
+      const badge = document.createElement('span');
+      badge.className = 'block-badge';
+      badge.textContent = (TYPE_LABEL[b.type] || b.type)
+        + (b.type === 'heading' && b.level ? ` H${b.level}` : '')
+        + (b.type === 'table' ? ` ${b.rows}×${b.cols}` : '');
+      const txt = document.createElement('span');
+      txt.textContent = (b.text || '').replace(/\n/g, ' ').slice(0, 90);
+      li.append(badge, txt);
+      ol.appendChild(li);
+    }
+    els.outline.appendChild(ol);
   }
 
   async function runPages(pages) {
@@ -155,6 +200,12 @@ export function initOcrPanel({ viewer }) {
             canvasFactory: grayToCanvas,
           });
           results.set(page, result);
+          try {
+            // Grid mode bboxes live in expanded-grid coordinates, so
+            // image-space ruling/region analysis would misalign there.
+            structures.set(page, buildPageStructure(result,
+              result.mode === 'grid' ? {} : rendered));
+          } catch { structures.delete(page); }
           edits.delete(page);
           pageErrors.delete(page);
           if (page === viewer.state.page) showPage(page);
@@ -213,9 +264,23 @@ export function initOcrPanel({ viewer }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
+  els.structureDownload.addEventListener('click', () => {
+    const pages = [...structures.keys()].sort((a, b) => a - b)
+      .map((p) => structures.get(p));
+    const doc = buildDocumentStructure(pages);
+    const url = URL.createObjectURL(new Blob(
+      [JSON.stringify(doc, null, 1)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(viewer.state.name || 'ocr').replace(/\.[^.]+$/, '')}-structure.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
   return {
     documentChanged(state) {
       results.clear();
+      structures.clear();
       edits.clear();
       pageErrors.clear();
       if (!state.hasDocument) {
@@ -233,6 +298,7 @@ export function initOcrPanel({ viewer }) {
     },
     // Exposed for headless smoke tests / diagnostics.
     _results: results,
+    _structures: structures,
     _engine: engine,
   };
 }

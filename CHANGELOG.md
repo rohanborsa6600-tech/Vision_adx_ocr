@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — Phase 5 layout/structure (2026-12-19, अप्रकाशित)
+- Structured document model (`src/layout/layout.js`, schema
+  `vision-adx-ocr/structure@1`): headings, paragraphs, lists,
+  quotations, footnotes, headers/footers/page numbers (marked,
+  never deleted), two-column reading order, ruled tables with
+  merged cells, whitespace-grid tables, illustration regions,
+  word completeness check (no word dropped or duplicated).
+- UI: structure outline with type badges + reading order, structure
+  JSON export. Editable OCR text unchanged.
+- Ruled tables: ruling lines erased for recognition only; layout
+  recovered from the original image.
+- Regression ledger `docs/REGRESSION_LEDGER.md`; layout benchmark
+  `scripts/layout-benchmark.mjs` (synthetic fixtures labelled).
+
 ## 0.1.0 — Phase 1 foundation (2026-12-19, अपूर्ण/अप्रकाशित)
 - नवीन modular रचना `main` वर (स्थानिक तयार; push backup tags नंतर).
 - जुना CDN-आधारित source काढला; corpus/validation/CSV/legacy scripts/

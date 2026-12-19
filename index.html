@@ -97,9 +97,14 @@
       <label class="ocr-text-label" for="ocr-text">मजकूर (संपादन शक्य)</label>
       <textarea id="ocr-text" rows="14" lang="mr" placeholder="OCR मजकूर इथे येईल…"></textarea>
       <div id="ocr-highlight" aria-label="कमी आत्मविश्वासाचे शब्द"></div>
+      <section id="structure" aria-label="दस्तऐवज रचना">
+        <h3>रचना (structure)</h3>
+        <div id="structure-outline"><p class="ocr-note">OCR नंतर शीर्षके, परिच्छेद, यादी, तक्ते व वाचन-क्रम इथे दिसेल.</p></div>
+      </section>
       <div class="ocr-actions">
         <button id="ocr-copy-btn" type="button" disabled>Copy</button>
         <button id="ocr-download-btn" type="button" disabled>.txt डाउनलोड</button>
+        <button id="structure-download-btn" type="button" disabled>रचना JSON</button>
         <button type="button" disabled title="Phase 6 मध्ये उपलब्ध">DOCX (Phase 6)</button>
       </div>
     </aside>
@@ -107,7 +112,7 @@
 </main>
 <input id="file-input" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
 <footer>
-  <p>Phase 4 — स्थानिक OCR (मराठी/हिन्दी/English/संस्कृत). कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+  <p>Phase 5 — स्थानिक OCR + रचना ओळख (मराठी/हिन्दी/English/संस्कृत). कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
 </footer>
 <script type="module" src="src/main.js"></script>
 </body>

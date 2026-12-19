@@ -34,5 +34,19 @@
   **गाठले नाही** — grid पाने model-मर्यादित), validation 5.33%→**1.92%**.
   Unit tests 40/40, lint/integrity/fixtures/build + UI smoke OK.
   Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
-- पुढील: Phase 5 (layout/tables/columns) — मंजुरीनंतरच. खऱ्या जुन्या
-  मराठी पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक आहेत.
+- Phase 5 ✅ layout/structure (2026-12-19, अप्रकाशित): structured
+  document model (pages→blocks, schema vision-adx-ocr/structure@1),
+  headings/paragraphs/lists/quotations/footnotes/headers/footers/
+  page numbers, दोन-स्तंभ reading order (gutter), ruled tables
+  (merged cells) + whitespace-grid tables, illustration regions,
+  completeness check (प्रत्येक शब्द नेमका एकदाच), UI outline +
+  structure JSON export. Ruled-table OCR साठी ruling lines फक्त
+  recognition पुरत्या पुसल्या जातात; रचना मूळ प्रतिमेवरून.
+  Layout fixtures (synthetic, labelled) 20/20; market table 4×3.
+  OCR regression नाही: corpus CER 3.32%/WER 9.28%, validation
+  1.92%/6.32% (Phase 4 शी identical). Unit tests 47/47.
+  Regression ledger: docs/REGRESSION_LEDGER.md.
+  Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
+- पुढील: Phase 6 (DOCX export) — मंजुरीनंतरच. खऱ्या जुन्या मराठी
+  पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक आहेत; iPad Safari
+  प्रत्यक्ष चाचणी अपडताळलेली.
