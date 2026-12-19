@@ -77,8 +77,10 @@ export function extractParagraphs(xml) {
   while ((m = re.exec(String(xml)))) {
     const inner = m[1] || '';
     const style = inner.match(/<w:pStyle w:val="([^"]+)"/)?.[1] || null;
-    // A line break separates words exactly like whitespace.
-    const withBreaks = inner.replace(/<w:br\/>/g, '<w:t> </w:t>');
+    // A line break separates words exactly like whitespace; a tab
+    // element is the tab character it replaced.
+    const withBreaks = inner.replace(/<w:br\/>/g, '<w:t> </w:t>')
+      .replace(/<w:tab\/>/g, '<w:t>\t</w:t>');
     const texts = [...withBreaks.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
       .map((t) => unesc(t[1]));
     const breaks = (inner.match(/<w:br\/>/g) || []).length;
@@ -110,7 +112,7 @@ export function extractExportedText(parts) {
   let tocHeadingSkipped = false;
   for (const p of doc) {
     if (p.style && /^TOC\d$/.test(p.style)) { structural.push(p); continue; }
-    if (!tocHeadingSkipped && p.style === 'Heading1'
+    if (!tocHeadingSkipped && p.style === 'TOCHeading'
         && normWs(p.text) === 'अनुक्रमणिका'
         && doc.some((q) => q.field && q.field.startsWith('TOC'))) {
       tocHeadingSkipped = true; structural.push(p); continue;
@@ -168,13 +170,27 @@ export function validateDocx(parts, plan, rendering = null) {
   const bodyActual = ex.bodyParas.map((p) => p.text).join('\n');
   const sequenceOk = normWs(bodyExpected) === normWs(bodyActual);
 
+  // Character-level completeness (code points, whitespace collapsed
+  // to single spaces on both sides): catches within-token loss,
+  // duplication and alteration that a token count alone would hide.
+  const charSeq = (t) => [...normWs(t)];
+  const expectedChars = charSeq(expectedText);
+  const exportedChars = charSeq(exportedParas.map((p) => p.text).join('\n'));
+  const charDiff = multisetDiff(expectedChars, exportedChars);
   const pass1 = {
     name: 'completeness',
-    ok: missing.length === 0 && extra.length === 0 && sequenceOk,
+    ok: missing.length === 0 && extra.length === 0 && sequenceOk
+      && charDiff.missing.length === 0 && charDiff.extra.length === 0,
     expectedTokens: expectedTokens.length,
     exportedTokens: exportedTokens.length,
     missing: missing.slice(0, 20), extra: extra.slice(0, 20),
     missingCount: missing.length, extraCount: extra.length,
+    expectedChars: expectedChars.length,
+    exportedChars: exportedChars.length,
+    charMissingCount: charDiff.missing.length,
+    charExtraCount: charDiff.extra.length,
+    charMissing: charDiff.missing.slice(0, 20),
+    charExtra: charDiff.extra.slice(0, 20),
     bodySequenceOk: sequenceOk,
     structuralExcluded: ex.structural.length,
   };
@@ -183,22 +199,35 @@ export function validateDocx(parts, plan, rendering = null) {
   const authIssues = validateDevanagari(expectedText).issues;
   const expIssues = validateDevanagari(exportedText).issues;
   const conjuncts = (t) => (t.match(/\u094D[\u0915-\u0939]/gu) || []).length;
+  // Count on NFC both sides: precomposed nukta letters (e.g. U+0958)
+  // canonically decompose to base + U+093C under NFC.
+  const count = (t, re) => (t.normalize('NFC').match(re) || []).length;
   const pass2 = {
     name: 'unicode',
     ok: exportedText === exportedText.normalize('NFC')
-      && expIssues.length <= authIssues.length,
+      && expIssues.length <= authIssues.length
+      && count(exportedText, /\u200D/gu) === count(expectedText, /\u200D/gu)
+      && count(exportedText, /\u200C/gu) === count(expectedText, /\u200C/gu)
+      && count(exportedText, /\u093C/gu) === count(expectedText, /\u093C/gu),
     nfc: exportedText === exportedText.normalize('NFC'),
     authoritativeIssues: authIssues.length,
     exportedIssues: expIssues.length,
     newIssuesIntroduced: Math.max(0, expIssues.length - authIssues.length),
     conjunctsAuthoritative: conjuncts(expectedText),
     conjunctsExported: conjuncts(exportedText),
+    zwjAuthoritative: count(expectedText, /\u200D/gu),
+    zwjExported: count(exportedText, /\u200D/gu),
+    zwnjAuthoritative: count(expectedText, /\u200C/gu),
+    zwnjExported: count(exportedText, /\u200C/gu),
+    nuktaAuthoritative: count(expectedText, /\u093C/gu),
+    nuktaExported: count(exportedText, /\u093C/gu),
     note: 'pre-existing issues are OCR/edited-text side, not DOCX-side',
   };
 
   const countStyle = (re) => ex.doc.filter((p) => p.style && re.test(p.style)).length;
-  const expectedHeadings = plan.outline.length
-    + (plan.opts.includeToc ? 1 : 0);
+  // TOC heading uses TOCHeading style, not Heading1, so it is not
+  // counted here and cannot list itself after a field update.
+  const expectedHeadings = plan.outline.length;
   const pass3 = {
     name: 'structure',
     headings: countStyle(/^Heading\d$/), expectedHeadings,
@@ -239,13 +268,47 @@ export function validateDocx(parts, plan, rendering = null) {
     && !n.endsWith('.rels')
     && !contentTypes.includes(`PartName="/${n}"`)
     && !new RegExp(`Extension="${n.split('.').pop()}"`).test(contentTypes));
+  // Reference integrity: every numId / footnoteReference / style /
+  // relationship id used in the document must resolve, and rel ids
+  // must be unique. Dangling references are a Word-repair trigger
+  // that well-formedness alone cannot see.
+  const part = (n) => (parts instanceof Map ? parts.get(n) || '' : parts[n] || '');
+  const documentXml = part('word/document.xml');
+  const definedNums = new Set([...part('word/numbering.xml')
+    .matchAll(/<w:num w:numId="(\d+)"/g)].map((m) => m[1]));
+  const usedNums = [...documentXml.matchAll(/<w:numId w:val="(\d+)"/g)]
+    .map((m) => m[1]);
+  const danglingNumIds = [...new Set(usedNums.filter((id) => !definedNums.has(id)))];
+  const definedFootnotes = new Set([...part('word/footnotes.xml')
+    .matchAll(/<w:footnote[^>]* w:id="(-?\d+)"/g)].map((m) => m[1]));
+  const usedFootnotes = [...documentXml
+    .matchAll(/<w:footnoteReference w:id="(-?\d+)"/g)].map((m) => m[1]);
+  const danglingFootnoteIds = [...new Set(
+    usedFootnotes.filter((id) => !definedFootnotes.has(id)))];
+  const definedStyles = new Set([...part('word/styles.xml')
+    .matchAll(/w:styleId="([^"]+)"/g)].map((m) => m[1]));
+  const usedStyles = [...(documentXml + part('word/footnotes.xml')
+    + part('word/header1.xml') + part('word/footer1.xml'))
+    .matchAll(/<w:(?:pStyle|rStyle) w:val="([^"]+)"/g)].map((m) => m[1]);
+  const danglingStyles = [...new Set(usedStyles.filter((s) => !definedStyles.has(s)))];
+  const relIds = [...relsXml.matchAll(/Id="(rId\d+)"/g)].map((m) => m[1]);
+  const duplicateRelIds = [...new Set(
+    relIds.filter((id, i) => relIds.indexOf(id) !== i))];
+  const usedRelIds = [...documentXml
+    .matchAll(/r:(?:embed|id)="(rId\d+)"/g)].map((m) => m[1]);
+  const danglingRelIds = [...new Set(usedRelIds.filter((id) => !relIds.includes(id)))];
   const pass4 = {
     name: 'package',
-    ok: xmlResults.every((r) => r.ok) && !missingTargets.length && !uncovered.length,
+    ok: xmlResults.every((r) => r.ok) && !missingTargets.length && !uncovered.length
+      && !danglingNumIds.length && !danglingFootnoteIds.length
+      && !danglingStyles.length && !duplicateRelIds.length
+      && !danglingRelIds.length,
     xmlParts: xmlResults.length,
     xmlFailures: xmlResults.filter((r) => !r.ok),
     missingRelTargets: missingTargets,
     uncoveredParts: uncovered,
+    danglingNumIds, danglingFootnoteIds, danglingStyles,
+    duplicateRelIds, danglingRelIds,
     parts: partNames,
   };
 
@@ -262,7 +325,9 @@ export function validateDocx(parts, plan, rendering = null) {
     ok: pass1.ok && pass2.ok && pass3.ok && pass4.ok,
     passes,
     summary: `completeness ${pass1.exportedTokens}/${pass1.expectedTokens} tokens`
-      + ` (missing ${pass1.missingCount}, extra ${pass1.extraCount}); `
+      + ` (missing ${pass1.missingCount}, extra ${pass1.extraCount}), `
+      + `${pass1.exportedChars}/${pass1.expectedChars} chars `
+      + `(missing ${pass1.charMissingCount}, extra ${pass1.charExtraCount}); `
       + `unicode NFC=${pass2.nfc} new-issues=${pass2.newIssuesIntroduced}; `
       + `structure headings=${pass3.headings} lists=${pass3.listItems} `
       + `tables=${pass3.tables} footnotes=${pass3.footnotes} `

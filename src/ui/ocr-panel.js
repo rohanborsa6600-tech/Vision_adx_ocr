@@ -271,7 +271,7 @@ export function initOcrPanel({ viewer }) {
     a.href = url;
     a.download = `${(viewer.state.name || 'ocr').replace(/\.[^.]+$/, '')}-ocr.txt`;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
 
   // --- Phase 6 DOCX export -------------------------------------------
@@ -425,7 +425,7 @@ export function initOcrPanel({ viewer }) {
     a.href = url;
     a.download = `${(viewer.state.name || 'ocr').replace(/\.[^.]+$/, '')}-structure.json`;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
 
   return {

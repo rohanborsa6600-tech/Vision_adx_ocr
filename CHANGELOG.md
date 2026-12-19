@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 — Phase 7 audit + bug fixing (2026-12-20, अप्रकाशित)
+- DOCX: edited-table text loss, table silent-loss/span clamp, TOC
+  field-result + TOCHeading, OOXML schema child-order, XML
+  injection sanitisation, footnote anchor after table, CR/tab/
+  lone-surrogate handling, Devanagari/alpha list numbering +
+  startOverride, validator char-level completeness + reference
+  integrity. Adversarial tests 12 नवीन.
+- Viewer/security: pdf.js v6 loadingTask.destroy fix (close/reopen),
+  enableScripting/enableXfa false, canvas pixel caps (16MP/12MP),
+  download revoke 10s. Security tests 4 नवीन.
+- OCR: candidate punctuation-append guard (पयः→पयः॥ नाकारले);
+  validation CER 1.92%→1.75%, corpus 3.32% unchanged.
+- Full 251-page OCR measured: 23.9 min, peak main heap ~206 MB.
+- Tests 77/77. Production verdict NO-GO (iPad/Word/Pages/real scans
+  unverified). Live unchanged, no deploy.
+
 ## 0.6.0 — Phase 6 DOCX export (2026-12-19, अप्रकाशित)
 - OOXML DOCX generator (`src/docx/docx.js` + `validate.js`, self-hosted
   JSZip vendor, fully local): content-types/rels/styles/numbering/

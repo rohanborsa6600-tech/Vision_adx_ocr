@@ -150,3 +150,16 @@ fixtures vendor font ने render केलेले, labelled synthetic — �
 - Ruled-table recognition: ruling lines पुसल्याशिवाय cell मजकूर
   जवळपास वाचला जात नव्हता (confidence ~42%); पुसल्यानंतर
   confidence ~87% व cell मजकूर बरोबर (synthetic fixture).
+
+## Phase 7 rerun (2026-12-20, headless Chromium, identical पद्धत)
+
+- Baseline rerun Phase 6 शी identical: corpus CER 3.32% (78/2349)
+  WER 9.28%; validation CER 1.92% (23/1200) WER 6.32%.
+- Prose margin 5→12 प्रयोग: corpus 79, validation 29 edits — वाईट,
+  नाकारला (lan54 हानिकारक replacement margin पेक्षा मोठे होते).
+- Punctuation-append candidate guard नंतर: corpus CER **3.32%**
+  (78/2349, unchanged), validation CER **1.75% (21/1200)**
+  WER **5.26% (10/190)**; dev 1.86%, holdout 1.57%.
+  lan54 7→6, lan70 6→5 edits.
+- पूर्ण 251-पानी PDF OCR: 23.9 मि (mean 5.4s/पान), peak main-thread
+  heap ~206 MB (worker heap वगळून), DOCX export ~0.65s.

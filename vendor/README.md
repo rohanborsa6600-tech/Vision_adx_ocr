@@ -18,9 +18,8 @@ the package bytes supplied by the registry, not the safety of upstream code.
 
 Serve .mjs as JavaScript and .traineddata.gz as an opaque gzip file without
 an added Content-Encoding that unwraps the original bytes. The worker verifies
-the bytes using fetch integrity. Optional tessdata_fast and tessdata_best
-4.1.0 weights are requested only when selected. The six permitted CDN URLs
-and their SHA-256 pins are in js/model-worker.js. New asset versions need a
+the bytes using fetch integrity. No CDN weights are ever requested at runtime; every model is
+self-hosted in this directory. New asset versions need a
 review of the upstream artifact, hash changes and reruns of the browser suite.
 Check this checkout with `sha256sum -c vendor/SHA256SUMS` from the root.
 The manifest must itself come from a trusted revision.

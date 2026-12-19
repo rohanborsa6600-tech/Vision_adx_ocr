@@ -67,6 +67,17 @@
   OCR regression नाही: corpus CER 3.32%/WER 9.28%, validation
   1.92%/6.32% (Phase 5 शी identical); layout fixtures 20/20.
   Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
-- पुढील: Phase 7 — मंजुरीनंतरच (Phase 6 नंतर थांबले). खऱ्या जुन्या
-  मराठी पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक; iPad Safari व
-  Microsoft Word/Pages प्रत्यक्ष चाचणी अपडताळलेली.
+- Phase 7 ✅ संपूर्ण audit + bug fixing (2026-12-19/20, अप्रकाशित):
+  DOCX adversarial audit (edited-table मजकूर गळती, table silent-loss,
+  TOC duplication, OOXML child-order, XML injection, footnote anchor,
+  Devanagari numbering hindiNumbers/hindiVowels/hindiConsonants) दुरुस्त;
+  character-level completeness 223/223 (3 modes), sample 479/479.
+  Performance: पूर्ण 251-पानी OCR 23.9 मि, peak main heap ~206MB,
+  DOCX ~0.65s, cancel/retry/leak cycles स्थिर. Security: pdf.js v6
+  destroy bug (HIGH) दुरुस्त, canvas pixel caps, XSS/malicious PDF/
+  network audit पास (0 external). OCR: punctuation-append candidate
+  guard — validation CER 1.92%→1.75%, lan54 7→6, lan70 6→5 edits;
+  corpus CER 3.32% unchanged; margin-12 प्रयोग नाकारला (वाईट).
+  Tests 77/77. **Production verdict: NO-GO** — iPad Safari प्रत्यक्ष,
+  Word/Pages, खऱ्या पुस्तकांचे scan अजून अपडताळलेले.
+  Live site बदललेली नाही (`ef2bb65`); production deploy नाही.

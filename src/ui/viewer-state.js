@@ -18,7 +18,16 @@ export function fitScale(pageW, pageH, boxW, boxH) {
 /** Thumbnail render scale for a target thumbnail width. */
 export function thumbnailScale(pageW, targetW = 120) {
   if (!(pageW > 0)) return 0.2;
-  return Math.min(1, Math.max(0.05, targetW / pageW));
+  // No lower floor: a floor lets a huge-MediaBox page render a
+  // multi-thousand-pixel thumbnail canvas (memory DoS, Phase 7).
+  return Math.min(1, targetW / pageW);
+}
+
+/** Extra scale factor (<=1) so w*h stays within maxPixels. */
+export function pixelCapFactor(w, h, maxPixels) {
+  if (!(w > 0 && h > 0 && maxPixels > 0)) return 1;
+  const px = w * h;
+  return px > maxPixels ? Math.sqrt(maxPixels / px) : 1;
 }
 
 export class ViewerState {

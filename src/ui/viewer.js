@@ -1,7 +1,7 @@
 // Document viewer (Phase 2 preview + Phase 3 OCR page rendering).
 // All processing is local; files never leave the device.
 import { validateImport, formatBytes } from './import-validation.js';
-import { ViewerState, fitScale, thumbnailScale } from './viewer-state.js';
+import { ViewerState, fitScale, thumbnailScale, pixelCapFactor } from './viewer-state.js';
 import { toGrayscale } from '../ocr/preprocess.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 export function initViewer({ onDocumentChange, onPageChange } = {}) {
   const state = new ViewerState();
   let pdfDoc = null;          // PDF.js document proxy
+  let pdfLoadingTask = null;  // PDF.js loading task (owns destroy() in v6)
   let pdfLib = null;
   let imageUrl = null;        // object URL for image documents
   let renderTask = null;      // current PDF.js render task (cancellable)
@@ -62,7 +63,15 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
 
   function cleanupDocument() {
     if (renderTask) { try { renderTask.cancel(); } catch { /* already done */ } renderTask = null; }
-    if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; }
+    // pdf.js v6: PDFDocumentProxy has no destroy(); the loading task
+    // owns teardown. Never let cleanup throw (it broke close/reopen).
+    if (pdfLoadingTask) {
+      try { pdfLoadingTask.destroy().catch(() => {}); } catch { /* gone */ }
+      pdfLoadingTask = null;
+    } else if (pdfDoc) {
+      try { pdfDoc.cleanup?.(); } catch { /* gone */ }
+    }
+    pdfDoc = null;
     if (imageUrl) { URL.revokeObjectURL(imageUrl); imageUrl = null; }
     currentFile = null;
     els.thumbs.replaceChildren();
@@ -106,7 +115,10 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
   async function openPdf(file) {
     const lib = await loadPdfLib();
     const data = new Uint8Array(await file.arrayBuffer());
-    pdfDoc = await lib.getDocument({ data }).promise;
+    // Embedded PDF JavaScript / XFA are never executed (Phase 7).
+    pdfLoadingTask = lib.getDocument(
+      { data, enableScripting: false, enableXfa: false });
+    pdfDoc = await pdfLoadingTask.promise;
     state.openDocument({
       kind: 'pdf', name: file.name, sizeBytes: file.size,
       pageCount: pdfDoc.numPages,
@@ -145,11 +157,14 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
       ? fitScale(base.width, base.height, Math.max(280, box.width - 32), Math.max(320, box.height - 32))
       : state.zoom;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const viewport = page.getViewport({ scale: scale * dpr });
+    // Cap preview canvas at 16 MP (iPad Safari canvas limits / DoS).
+    const cap = pixelCapFactor(base.width * scale * dpr,
+      base.height * scale * dpr, 16 * 1024 * 1024);
+    const viewport = page.getViewport({ scale: scale * dpr * cap });
     els.canvas.width = Math.floor(viewport.width);
     els.canvas.height = Math.floor(viewport.height);
-    els.canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-    els.canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+    els.canvas.style.width = `${Math.floor(base.width * scale)}px`;
+    els.canvas.style.height = `${Math.floor(base.height * scale)}px`;
     if (renderTask) { try { renderTask.cancel(); } catch { /* done */ } }
     renderTask = page.render({
       canvasContext: els.canvas.getContext('2d'), viewport,
@@ -266,6 +281,9 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
         let scale = 1;
         if (nw < 1400) scale = Math.min(2, 2800 / nw);
         if (nw * scale > 3600) scale = 3600 / nw;
+        // Same 12 MP cap as PDF: a tall image must not allocate a
+        // gigapixel canvas (Phase 7).
+        scale *= pixelCapFactor(nw * scale, nh * scale, 12 * 1024 * 1024);
         canvas.width = Math.max(1, Math.round(nw * scale));
         canvas.height = Math.max(1, Math.round(nh * scale));
         dpi = Math.round(150 * scale);

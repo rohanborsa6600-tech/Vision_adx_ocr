@@ -48,9 +48,11 @@ const MODE_STYLE = {
 export const esc = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;')
-  // XML 1.0 cannot carry most C0 controls; OCR text should not have
-  // them, and dropping control bytes is reported by validation counts.
-  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+  // XML 1.0 cannot carry most C0 controls or lone surrogates; OCR text
+  // should not have them. Dropping them keeps the package openable and
+  // validation pass 1 flags the altered token (missing + extra).
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+  .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 
 export const nfc = (s) => String(s ?? '').normalize('NFC');
 export const normWs = (s) => nfc(s).replace(/\s+/gu, ' ').trim();
@@ -75,26 +77,38 @@ export function scriptRuns(text) {
   return runs;
 }
 
+const clampSize = (v, fallback) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n > 0 ? Math.min(400, Math.max(2, n)) : fallback;
+};
+
 function runXml(text, opts, fmt = {}) {
   if (!text) return '';
   const lang = LANGS[opts.language] || 'mr-IN';
-  return scriptRuns(text).map((r) => {
+  // CRLF / lone CR are one line break, never a raw CR inside w:t
+  // (XML parsers would normalise it unpredictably).
+  const clean = String(text).replace(/\r\n?/g, '\n');
+  return scriptRuns(clean).map((r) => {
     const cs = r.kind === 'dev';
+    const size = clampSize(fmt.size, opts.modeStyle.size);
+    // CT_RPr child order is schema-fixed: rFonts, b/bCs, i/iCs, sz,
+    // szCs, u, cs, lang. Out-of-order children risk Word repair.
     const props = [
       `<w:rFonts w:ascii="${opts.modeStyle.bodyFont}" w:hAnsi="${opts.modeStyle.bodyFont}"`
         + ` w:cs="${opts.modeStyle.csFont}" w:eastAsia="${opts.modeStyle.csFont}"/>`,
       fmt.bold ? '<w:b/><w:bCs/>' : '',
       fmt.italic ? '<w:i/><w:iCs/>' : '',
+      `<w:sz w:val="${size}"/>`,
+      `<w:szCs w:val="${size}"/>`,
       fmt.underline ? '<w:u w:val="single"/>' : '',
       cs ? '<w:cs/>' : '',
-      `<w:sz w:val="${fmt.size || opts.modeStyle.size}"/>`,
-      `<w:szCs w:val="${fmt.size || opts.modeStyle.size}"/>`,
       `<w:lang w:val="${cs ? lang : 'en-US'}" w:bidi="${lang}"/>`,
     ].join('');
-    // Preserve line breaks inside a run as explicit breaks.
-    const body = r.text.split('\n')
+    // Line breaks and tabs become explicit OOXML, not raw control
+    // characters inside w:t.
+    const body = r.text.split('\n').map((line) => line.split('\t')
       .map((part) => `<w:t xml:space="preserve">${esc(part)}</w:t>`)
-      .join('<w:br/>');
+      .join('<w:tab/>')).join('<w:br/>');
     return `<w:r><w:rPr>${props}</w:rPr>${body}</w:r>`;
   }).join('');
 }
@@ -106,9 +120,15 @@ function runsXml(block, opts, fallbackText) {
   return runXml(nfc(fallbackText ?? block?.text ?? ''), opts, block || {});
 }
 
+const ALIGN = { left: 'left', center: 'center', centre: 'center',
+  right: 'right', both: 'both', justify: 'both', justified: 'both',
+  distribute: 'distribute' };
+export const sanitizeAlign = (a) => ALIGN[String(a || '').toLowerCase()];
+
 function paraXml({ style, text, block, opts, align, indent, numId, numLevel = 0,
   keepNext, pageBreakBefore, extraRuns = '', spacingAfter, firstLine }) {
   const ms = opts.modeStyle;
+  align = sanitizeAlign(align);
   const pPr = [
     style ? `<w:pStyle w:val="${style}"/>` : '',
     keepNext ? '<w:keepNext/>' : '',
@@ -208,6 +228,9 @@ export function planPage(page, editedText, ocrText) {
           // first cell rather than dropping any of it.
           b.cells = (b.cells || []).map((c, j) => ({ ...c, text: j === 0 ? text.replace(/\n/g, ' ') : '' }));
         }
+        // Edited cell text is authoritative: stale explicit runs from
+        // the OCR structure must not override it (they did before).
+        b.cells = b.cells.map((c) => { const { runs, ...rest } = c; return rest; });
         b.text = text;
       } else {
         b.text = text;
@@ -295,7 +318,11 @@ export function planExport(structure, options = {}) {
       ? Boolean(options.includeToc) : MODE_STYLE[mode].toc,
     headerText: options.headerText || '',
     footerText: options.footerText || '',
+    // PAGE field in footer: default on with header/footer (Phase 6
+    // spec); options.includePageNumber=false disables it.
+    includePageNumber: options.includePageNumber !== false,
   };
+  const warnings = [];
   const get = (m, k) => (m instanceof Map ? m.get(k) ?? m.get(String(k))
     : m?.[k] ?? m?.[String(k)]);
   const pages = (structure?.pages || []).map((page, pi) => {
@@ -360,6 +387,37 @@ export function planExport(structure, options = {}) {
     page.footnoteIds = footnotes.filter((f) => f.page === page.page).map((f) => f.id);
   }
 
+  // Normalise shapes that would otherwise lose text silently (the
+  // authoritative-units check cannot see text it never modelled):
+  // list/table carrying text but no items/cells, list items with only
+  // rawText, illustration captions, runs that disagree with text.
+  for (const page of pages) {
+    page.blocks = page.blocks.map((b) => {
+      if (b.type === 'list') {
+        const items = (b.items || []).map((i) => (normWs(i.text) || !i.rawText
+          ? i : { ...i, text: stripListMarker(i.rawText) }));
+        if (!items.length && normWs(b.text)) {
+          warnings.push(`page ${page.page}: list without items exported `
+            + 'from its text lines');
+          return { ...b, items: String(b.text).split('\n').filter((l) => l.trim())
+            .map((l) => ({ text: stripListMarker(l), rawText: l.trim() })) };
+        }
+        return { ...b, items };
+      }
+      if (b.type === 'table' && !(b.cells || []).length && normWs(b.text)) {
+        warnings.push(`page ${page.page}: table without cells exported `
+          + 'as paragraphs (grid unknown)');
+        return { type: 'paragraph', text: b.text, evidence: ['table-no-cells'] };
+      }
+      if (Array.isArray(b.runs) && b.runs.length && normWs(b.text)
+          && normWs(b.runs.map((r) => r.text).join('')) !== normWs(b.text)) {
+        warnings.push(`page ${page.page}: ${b.type} explicit runs differ `
+          + 'from block text; runs exported');
+      }
+      return b;
+    });
+  }
+
   const outline = [];
   pages.forEach((page) => page.blocks.forEach((b) => {
     if (b.type === 'heading' || b.type === 'title') {
@@ -368,7 +426,7 @@ export function planExport(structure, options = {}) {
   }));
 
   return { opts, pages, headerTexts, footerTexts, pageNumberBlocks,
-    footnotes, outline, images: options.images || null };
+    footnotes, outline, warnings, images: options.images || null };
 }
 
 // Authoritative word sequence the DOCX must contain exactly once
@@ -380,17 +438,28 @@ export function authoritativeUnits(plan) {
   if (plan.opts.subtitle) units.push({ kind: 'subtitle', text: plan.opts.subtitle });
   plan.headerTexts.forEach((t) => units.push({ kind: 'header', text: t }));
   plan.footerTexts.forEach((t) => units.push({ kind: 'footer', text: t }));
+  const runsText = (x) => (Array.isArray(x?.runs) && x.runs.length
+    ? x.runs.map((r) => r.text).join('') : null);
   for (const page of plan.pages) {
     for (const b of page.blocks) {
       if (b.type === 'list') {
-        (b.items || []).forEach((i) => units.push({ kind: 'list-item', page: page.page, text: i.text }));
+        (b.items || []).forEach((i) => units.push({
+          kind: 'list-item', page: page.page, text: runsText(i) ?? i.text ?? '',
+        }));
       } else if (b.type === 'table') {
         [...(b.cells || [])].sort((a, c) => a.row - c.row || a.col - c.col)
-          .forEach((c) => { if (normWs(c.text)) units.push({ kind: 'table-cell', page: page.page, text: c.text }); });
+          .forEach((c) => {
+            const t = runsText(c) ?? c.text;
+            if (normWs(t)) units.push({ kind: 'table-cell', page: page.page, text: t });
+          });
       } else if (b.type === 'illustration') {
         units.push({ kind: 'illustration', page: page.page, text: '' });
-      } else if (normWs(b.text)) {
-        units.push({ kind: b.type, page: page.page, text: b.text });
+        // A caption carried on the illustration block is real text.
+        if (normWs(b.text)) {
+          units.push({ kind: 'caption', page: page.page, text: b.text });
+        }
+      } else if (normWs(runsText(b) ?? b.text)) {
+        units.push({ kind: b.type, page: page.page, text: runsText(b) ?? b.text });
       }
     }
   }
@@ -445,9 +514,22 @@ function stylesXml(opts) {
     + heading(4, 27, 240) + heading(5, 25, 200) + heading(6, 24, 160)
     + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/>`
     + '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-    + '<w:pPr><w:ind w:left="720" w:right="360"/>'
-    + '<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="B0B0B0"/></w:pBdr></w:pPr>'
+    // CT_PPr order: pBdr before spacing/ind/jc.
+    + '<w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="B0B0B0"/></w:pBdr>'
+    + '<w:ind w:left="720" w:right="360"/></w:pPr>'
     + rPr(ms.size, '<w:i/><w:iCs/>') + '</w:style>'
+    + `<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="Caption"/>`
+    + '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+    + '<w:pPr><w:spacing w:before="80" w:after="160"/><w:jc w:val="center"/></w:pPr>'
+    + rPr(20, '<w:i/><w:iCs/><w:color w:val="404040"/>') + '</w:style>'
+    // TOC heading must not be Heading1, or a TOC field update lists
+    // अनुक्रमणिका inside itself. outlineLvl 9 = body text level.
+    + `<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/>`
+    + '<w:basedOn w:val="Heading1"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/>'
+    + '<w:pPr><w:keepNext/><w:spacing w:before="420" w:after="120"/>'
+    + '<w:outlineLvl w:val="9"/></w:pPr>'
+    + rPr(40, `<w:b/><w:bCs/><w:color w:val="${ms.headingColor}"/>`, ms.headingFont)
+    + '</w:style>'
     + `<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/>`
     + '<w:basedOn w:val="Normal"/><w:qFormat/>'
     + '<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>' + rPr(ms.size) + '</w:style>'
@@ -463,8 +545,9 @@ function stylesXml(opts) {
     + `<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont">`
     + '<w:name w:val="Default Paragraph Font"/></w:style>'
     + `<w:style w:type="paragraph" w:styleId="Header"><w:name w:val="header"/>`
-    + '<w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/>'
-    + '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="B0B0B0"/></w:pBdr></w:pPr>'
+    + '<w:basedOn w:val="Normal"/><w:pPr>'
+    + '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="B0B0B0"/></w:pBdr>'
+    + '<w:jc w:val="center"/></w:pPr>'
     + rPr(20, '<w:color w:val="595959"/>') + '</w:style>'
     + `<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/>`
     + '<w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr>'
@@ -472,7 +555,7 @@ function stylesXml(opts) {
     + [1, 2, 3].map((n) =>
       `<w:style w:type="paragraph" w:styleId="TOC${n}"><w:name w:val="toc ${n}"/>`
       + '<w:basedOn w:val="Normal"/>'
-      + `<w:pPr><w:ind w:left="${(n - 1) * 360}"/><w:spacing w:after="40"/></w:pPr>`
+      + `<w:pPr><w:spacing w:after="40"/><w:ind w:left="${(n - 1) * 360}"/></w:pPr>`
       + rPr(ms.size) + '</w:style>').join('')
     + `<w:style w:type="table" w:default="1" w:styleId="TableGrid">`
     + '<w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>'
@@ -482,29 +565,99 @@ function stylesXml(opts) {
     + '</w:styles>';
 }
 
-function numberingXml(listCount) {
-  const lvl = (fmt, text, font) =>
-    '<w:lvl w:ilvl="0"><w:start w:val="1"/>'
-    + `<w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/>`
-    + '<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
-    + (font ? `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/></w:rPr>` : '')
-    + '</w:lvl>';
-  let nums = '';
-  // numId 1..listCount restart per list; abstract 0 bullet, 1 decimal.
-  for (let i = 0; i < listCount; i++) {
-    nums += `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${i % 2}"/></w:num>`;
+// List numbering spec from the first item's raw marker. OOXML
+// ST_NumberFormat includes hindiNumbers (१२३), hindiVowels (अ आ इ),
+// hindiConsonants (क ख ग) — spec-valid values. Verified locally:
+// LibreOffice 24.2 renders lowerLetter + startOverride, but falls
+// back to decimal for hindiNumbers/hindiConsonants (and renders
+// hindiVowels as कखग); MS Word rendering is unverified here, so the
+// spec-correct format is emitted and the fallback is no worse than
+// the previous always-decimal behaviour.
+const DEV_CONSONANTS = 'कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह';
+const DEV_VOWELS = 'अआइईउऊऋएऐओऔ';
+const devDigitsToInt = (s) => Number([...s]
+  .map((c) => '०१२३४५६७८९'.indexOf(c)).join(''));
+
+export function listNumberingSpec(block) {
+  const items = block.items || [];
+  const ordered = block.ordered !== undefined ? block.ordered
+    : items.some((i) => isOrderedItem(i.rawText));
+  const raw = String(items.find((i) => i.rawText)?.rawText || '').trim();
+  if (!ordered) {
+    const bullet = raw.match(/^[•·▪◦*\-–—]/u)?.[0] || '•';
+    return { fmt: 'bullet', lvlText: bullet, start: 1, ordered: false };
   }
+  const m = raw.match(/^(\()?(\d{1,3}|[०-९]{1,3}|[a-zA-Z]|[अ-ह])([.)])?\s/u);
+  if (!m) return { fmt: 'decimal', lvlText: '%1.', start: 1, ordered: true };
+  const [, paren, marker, suffix] = m;
+  const lvlText = paren ? '(%1)' : `%1${suffix || '.'}`;
+  if (/^\d+$/.test(marker)) {
+    return { fmt: 'decimal', lvlText, start: Number(marker) || 1, ordered: true };
+  }
+  if (/^[०-९]+$/u.test(marker)) {
+    return { fmt: 'hindiNumbers', lvlText, start: devDigitsToInt(marker) || 1, ordered: true };
+  }
+  if (/^[a-z]$/.test(marker)) {
+    return { fmt: 'lowerLetter', lvlText, start: marker.charCodeAt(0) - 96, ordered: true };
+  }
+  if (/^[A-Z]$/.test(marker)) {
+    return { fmt: 'upperLetter', lvlText, start: marker.charCodeAt(0) - 64, ordered: true };
+  }
+  const ci = DEV_CONSONANTS.indexOf(marker);
+  if (ci >= 0) return { fmt: 'hindiConsonants', lvlText, start: ci + 1, ordered: true };
+  const vi = DEV_VOWELS.indexOf(marker);
+  if (vi >= 0) return { fmt: 'hindiVowels', lvlText, start: vi + 1, ordered: true };
+  return { fmt: 'decimal', lvlText, start: 1, ordered: true };
+}
+
+// specs: one per list, in allocation order; numId = index + 1.
+// Distinct (fmt, lvlText) pairs share an abstractNum; each list gets
+// its own w:num so numbering restarts, with startOverride when the
+// source list did not start at 1 / अ / a.
+function numberingXml(specs) {
+  const abstracts = [];
+  const abstractId = (spec) => {
+    const key = `${spec.fmt}|${spec.lvlText}`;
+    let id = abstracts.findIndex((a) => a.key === key);
+    if (id < 0) { abstracts.push({ key, ...spec }); id = abstracts.length - 1; }
+    return id;
+  };
+  const lvl = (spec) => {
+    const font = spec.fmt === 'bullet' && spec.lvlText === '•' ? 'Symbol' : null;
+    return '<w:lvl w:ilvl="0"><w:start w:val="1"/>'
+      + `<w:numFmt w:val="${spec.fmt}"/><w:lvlText w:val="${esc(spec.lvlText)}"/>`
+      + '<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
+      + (font ? `<w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/></w:rPr>` : '')
+      + '</w:lvl>';
+  };
+  const list = specs.length ? specs
+    : [{ fmt: 'bullet', lvlText: '•', start: 1 },
+      { fmt: 'decimal', lvlText: '%1.', start: 1 }];
+  const nums = list.map((spec, i) =>
+    `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${abstractId(spec)}"/>`
+    + (spec.start > 1
+      ? `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="${spec.start}"/></w:lvlOverride>`
+      : '')
+    + '</w:num>').join('');
   return XML_DECL + `<w:numbering ${NS}>`
-    + `<w:abstractNum w:abstractNumId="0">${lvl('bullet', '•', 'Symbol')}</w:abstractNum>`
-    + `<w:abstractNum w:abstractNumId="1">${lvl('decimal', '%1.')}</w:abstractNum>`
+    + abstracts.map((a, i) =>
+      `<w:abstractNum w:abstractNumId="${i}">`
+      + '<w:multiLevelType w:val="singleLevel"/>'
+      + `${lvl(a)}</w:abstractNum>`).join('')
     + nums + '</w:numbering>';
 }
 
 function imageXml(relId, img, name) {
   const maxCx = 5486400; // ~6in in EMU
-  let cx = Math.round((img.width || 800) * 9525);
-  let cy = Math.round((img.height || 600) * 9525);
+  const dim = (v, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.min(20000, n) : fallback;
+  };
+  let cx = Math.round(dim(img.width, 800) * 9525);
+  let cy = Math.round(dim(img.height, 600) * 9525);
   if (cx > maxCx) { cy = Math.round(cy * maxCx / cx); cx = maxCx; }
+  if (cy > maxCx) { cx = Math.round(cx * maxCx / cy); cy = maxCx; }
+  cx = Math.max(9525, cx); cy = Math.max(9525, cy);
   return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
     + `<wp:extent cx="${cx}" cy="${cy}"/>`
     + `<wp:docPr id="${relId}" name="${esc(name)}" descr="OCR illustration region"/>`
@@ -518,14 +671,41 @@ function imageXml(relId, img, name) {
 }
 
 function tableXml(block, opts) {
-  const cols = Math.max(1, block.cols || 1);
-  const rows = Math.max(1, block.rows || 1);
-  const cellAt = new Map();
-  (block.cells || []).forEach((c) => cellAt.set(`${c.row}:${c.col}`, c));
+  // Normalise the grid so no cell text can fall outside it: expand
+  // rows/cols to cover every cell extent + span, clamp spans to
+  // positive integers, and merge duplicate cells at one position
+  // (text appended, never overwritten).
+  const int = (v, fallback) => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const cells = [];
+  const byPos = new Map();
+  for (const raw of block.cells || []) {
+    const cell = {
+      ...raw,
+      row: Math.max(0, int(raw.row, 0)), col: Math.max(0, int(raw.col, 0)),
+      rowSpan: Math.max(1, int(raw.rowSpan, 1)),
+      colSpan: Math.max(1, int(raw.colSpan, 1)),
+    };
+    const key = `${cell.row}:${cell.col}`;
+    const prev = byPos.get(key);
+    if (prev) {
+      prev.text = [prev.text, cell.text].filter((t) => normWs(t)).join(' ');
+      delete prev.runs;
+      prev.rowSpan = Math.max(prev.rowSpan, cell.rowSpan);
+      prev.colSpan = Math.max(prev.colSpan, cell.colSpan);
+    } else { byPos.set(key, cell); cells.push(cell); }
+  }
+  const cols = Math.max(1, int(block.cols, 1),
+    ...cells.map((c) => c.col + c.colSpan));
+  const rows = Math.max(1, int(block.rows, 1),
+    ...cells.map((c) => c.row + c.rowSpan));
+  const cellAt = byPos;
   const covered = new Set();
-  (block.cells || []).forEach((c) => {
-    for (let r = c.row; r < c.row + (c.rowSpan || 1); r++) {
-      for (let col = c.col; col < c.col + (c.colSpan || 1); col++) {
+  cells.forEach((c) => {
+    for (let r = c.row; r < c.row + c.rowSpan; r++) {
+      for (let col = c.col; col < c.col + c.colSpan; col++) {
         if (r !== c.row || col !== c.col) covered.add(`${r}:${col}`);
       }
     }
@@ -536,15 +716,20 @@ function tableXml(block, opts) {
     + Array.from({ length: cols }, () => `<w:gridCol w:w="${gridW}"/>`).join('')
     + '</w:tblGrid>';
   for (let r = 0; r < rows; r++) {
-    xml += '<w:tr>';
+    // Repeat the first row on each page of a long table (it is
+    // already shaded as the header row in clean/publication) and
+    // keep rows from splitting across pages. CT_TrPr order:
+    // cantSplit before tblHeader.
+    xml += '<w:tr><w:trPr><w:cantSplit/>'
+      + (r === 0 ? '<w:tblHeader w:val="true"/>' : '') + '</w:trPr>';
     for (let c = 0; c < cols; c++) {
       const cell = cellAt.get(`${r}:${c}`);
       if (!cell) {
         if (covered.has(`${r}:${c}`)) {
           // Vertical-merge continuation cell (no text of its own).
-          const owner = (block.cells || []).find((x) => (x.rowSpan || 1) > 1
+          const owner = cells.find((x) => x.rowSpan > 1
             && r > x.row && r < x.row + x.rowSpan
-            && c >= x.col && c < x.col + (x.colSpan || 1));
+            && c >= x.col && c < x.col + x.colSpan);
           xml += '<w:tc><w:tcPr>'
             + (owner && (owner.colSpan || 1) > 1 && c === owner.col
               ? `<w:gridSpan w:val="${owner.colSpan}"/>` : '')
@@ -603,9 +788,13 @@ export async function buildDocxParts(structure, options = {}) {
       + 'underline; none invented (heading weight via styles only)',
   };
   plan.pages.forEach((p) => { report.routes[p.route] = (report.routes[p.route] || 0) + 1; });
+  report.warnings.push(...(plan.warnings || []));
   if (plan.pageNumberBlocks) {
     report.substitutions.push(`${plan.pageNumberBlocks} detected page-number `
       + 'block(s) exported as PAGE field in footer');
+  } else if (opts.includeHeaderFooter && opts.includePageNumber) {
+    report.substitutions.push('PAGE field added in footer '
+      + '(no page-number block detected; includePageNumber=false disables)');
   }
   if (opts.includeHeaderFooter && (plan.headerTexts.length || plan.footerTexts.length)) {
     report.substitutions.push('detected header/footer text exported once '
@@ -632,19 +821,28 @@ export async function buildDocxParts(structure, options = {}) {
   if (plan.footnotes.length) footnotesRel = addRel('footnotes', 'footnotes.xml');
   void stylesRel; void numberingRel; void settingsRel; void fontTableRel; void footnotesRel;
 
-  // Count lists first so numbering.xml has one num per list (restart).
-  let listSeq = 0;
+  // One numbering spec per list, in allocation order (numId = n + 1),
+  // so every list restarts with its own format/start.
+  const listSpecs = [];
   const body = [];
   if (opts.title) body.push(paraXml({ style: 'Title', text: opts.title, opts }));
   if (opts.subtitle) body.push(paraXml({ style: 'Subtitle', text: opts.subtitle, opts }));
   if (opts.includeToc) {
-    body.push(paraXml({ style: 'Heading1', text: 'अनुक्रमणिका', opts, keepNext: true }));
+    body.push(paraXml({ style: 'TOCHeading', text: 'अनुक्रमणिका', opts, keepNext: true }));
+    // Static entries live INSIDE the field result, so a Word/
+    // LibreOffice field update replaces them instead of duplicating
+    // the TOC (entries were siblings of an empty field before).
     const tocEntries = plan.outline.map((o) =>
       paraXml({ style: `TOC${Math.min(3, o.level || 1)}`, text: o.text, opts, spacingAfter: 40 }))
       .join('');
-    body.push(`<w:p>${fieldXml('TOC \\o "1-3" \\h \\z \\u', '')}</w:p>` + tocEntries);
-    report.substitutions.push('TOC field with static entries from outline; '
-      + 'updateFields set so Word/LibreOffice can refresh page numbers');
+    body.push('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+      + '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>'
+      + tocEntries
+      + '<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>');
+    report.substitutions.push('TOC field with static entries from outline '
+      + 'inside the field result; updateFields set so Word/LibreOffice '
+      + 'can refresh page numbers without duplicating entries');
   }
 
   for (let pi = 0; pi < plan.pages.length; pi++) {
@@ -691,13 +889,15 @@ export async function buildDocxParts(structure, options = {}) {
         case 'list': {
           report.lists++;
           const items = block.items || [];
-          const ordered = block.ordered !== undefined ? block.ordered
-            : items.some((i) => isOrderedItem(i.rawText));
-          // numbering.xml: odd numIds bullet (abstract 0), even decimal.
-          // Allocate a fresh num per list with matching parity.
-          listSeq++;
-          if ((listSeq % 2 === 0) !== ordered) listSeq++;
-          const numId = listSeq;
+          const spec = listNumberingSpec(block);
+          const ordered = spec.ordered;
+          if (spec.fmt.startsWith('hindi')) {
+            report.substitutions.push(`list on page ${page.page}: `
+              + `${spec.fmt} numbering (LibreOffice falls back to decimal; `
+              + 'Word rendering unverified)');
+          }
+          listSpecs.push(spec);
+          const numId = listSpecs.length;
           items.forEach((item) => {
             body.push(paraXml({
               style: ordered ? 'ListNumber' : 'ListBullet',
@@ -716,7 +916,9 @@ export async function buildDocxParts(structure, options = {}) {
               ? plan.images.get(`${page.page}:${bi}`)
               : plan.images?.[`${page.page}:${bi}`]);
           if (img && img.data) {
-            const ext = (img.ext || 'png').replace('.', '').toLowerCase();
+            const rawExt = String(img.ext || 'png').replace('.', '').toLowerCase();
+            const ext = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(rawExt)
+              ? rawExt : 'png';
             const name = `image${media.length + 1}.${ext}`;
             const relId = addRel('image', `media/${name}`);
             media.push({ name, ext, data: img.data });
@@ -735,6 +937,9 @@ export async function buildDocxParts(structure, options = {}) {
             report.illustrationsPlaceholder++;
             report.warnings.push(`illustration on page ${page.page} exported `
               + 'as explicit placeholder (no image data)');
+          }
+          if (normWs(block.text)) {
+            body.push(paraXml({ style: 'Caption', text: block.text, opts }));
           }
           break;
         }
@@ -757,7 +962,11 @@ export async function buildDocxParts(structure, options = {}) {
             firstLine: opts.modeStyle.firstLine || undefined,
           }));
       }
-      if (['paragraph', 'quotation', 'heading'].includes(block.type)) {
+      // Footnote anchor goes at the end of the page's last emitted
+      // paragraph (table trailing para / list item / caption all
+      // count), never before a following table or list. The exact
+      // anchor word is still unknown — that limitation is reported.
+      if (body.length && body[body.length - 1].endsWith('</w:p>')) {
         lastBodyParaIndex = body.length - 1;
       }
     });
@@ -838,10 +1047,13 @@ export async function buildDocxParts(structure, options = {}) {
     + rels.map((r) => `<Relationship Id="rId${r.id}" Type="${REL_TYPE[r.type]}" Target="${r.target}"/>`).join('')
     + '</Relationships>');
   parts.set('word/styles.xml', stylesXml(opts));
-  parts.set('word/numbering.xml', numberingXml(Math.max(listSeq, 2)));
+  parts.set('word/numbering.xml', numberingXml(listSpecs));
+  // CT_Settings child order is schema-fixed: defaultTabStop and
+  // characterSpacingControl precede updateFields, then footnotePr.
   parts.set('word/settings.xml', XML_DECL + `<w:settings ${NS}>`
-    + '<w:updateFields w:val="true"/><w:defaultTabStop w:val="720"/>'
+    + '<w:defaultTabStop w:val="720"/>'
     + '<w:characterSpacingControl w:val="doNotCompress"/>'
+    + '<w:updateFields w:val="true"/>'
     + '<w:footnotePr><w:numFmt w:val="decimal"/></w:footnotePr>'
     + '<w:compat><w:compatSetting w:name="compatibilityMode"'
     + ' w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>'
@@ -861,8 +1073,9 @@ export async function buildDocxParts(structure, options = {}) {
   }
   if (footerRel) {
     const footerText = plan.footerTexts.join(' · ');
-    const runs = (footerText ? runXml(`${footerText} · `, opts) : '')
-      + fieldXml('PAGE', runXml('1', opts));
+    const runs = (footerText
+      ? runXml(opts.includePageNumber ? `${footerText} · ` : footerText, opts) : '')
+      + (opts.includePageNumber ? fieldXml('PAGE', runXml('1', opts)) : '');
     parts.set('word/footer1.xml', XML_DECL + `<w:ftr ${NS}>`
       + `<w:p><w:pPr><w:pStyle w:val="Footer"/><w:jc w:val="center"/></w:pPr>${runs}</w:p>`
       + '</w:ftr>');

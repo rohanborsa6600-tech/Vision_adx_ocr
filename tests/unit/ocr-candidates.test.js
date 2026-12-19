@@ -107,3 +107,12 @@ test('upscaleGray doubles dimensions and preserves ink', () => {
   assert.equal(up.gray[0], 0);
   assert.equal(up.gray[15], 255);
 });
+
+test('Phase 7: candidate appending only trailing punctuation is rejected', async () => {
+  const { mergeCandidates } = await import('../../src/ocr/candidates.js');
+  const base = [{ text: 'पयः', confidence: 68, bbox: { x0: 0, y0: 0, x1: 100, y1: 40 } }];
+  const cand = [{ name: 'san', words: [{ text: 'पयः॥', confidence: 87, bbox: { x0: 0, y0: 0, x1: 110, y1: 40 } }] }];
+  const { words, replacements } = mergeCandidates(base, cand);
+  assert.equal(words[0].text, 'पयः');
+  assert.equal(replacements.length, 0);
+});

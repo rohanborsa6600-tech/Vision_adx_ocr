@@ -113,6 +113,14 @@ export function mergeCandidates(baseWords, candidates, { margin = PROSE_MARGIN }
       if (area <= 0 || bestOverlap < 0.3 * area) continue;
       const current = words[best];
       if (!isSuspectWord(current) || cand.text === current.text) continue;
+      // Phase 7: never accept a candidate that merely appends
+      // trailing punctuation to the current word (e.g. पयः -> पयः॥).
+      // Candidate passes segment danda/periods inconsistently; the
+      // appended mark is segmentation noise, not recognition
+      // evidence, and it duplicates the standalone punctuation
+      // token that follows in the base pass.
+      if (cand.text.startsWith(current.text)
+        && /^[।॥.,;:!?।॥]+$/u.test(cand.text.slice(current.text.length))) continue;
       if (scoreWord(cand) >= scoreWord(current) + margin) {
         replacements.push({
           from: current.text,

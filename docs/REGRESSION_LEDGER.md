@@ -13,8 +13,8 @@ fix फक्त engine/preprocessing/candidate पुराव्यावर.
 | ॲल्युमिनियम | ॲल्युमिनियम | अंल्युमिनियम | verified, unresolved | ॲ नाही; anusvara अंदाज |
 | ऋतू | ऋतू | ऋतू ✓ | verified, fixed Phase 4 | mar+hin candidate (hin मध्ये ऋ) |
 | ॐ | ॐ | ॐ ✓ | verified, fixed Phase 4 | san candidate |
-| Isolated grids (letters0/16/32) | बाराखडी अक्षरे | corpus 78 edits पैकी 67 grid पानांवर | verified, model मर्यादा | isolated अक्षर segmentation/model |
-| lan54 (संस्कृत scan) | — | 3 → 7 edits (Phase 4 multipass) | verified regression | candidate passes तिथे हानिकारक; primary san ही कमकुवत (10 edits) |
+| Isolated grids (letters0/16/32) | बाराखडी अक्षरे | corpus 78 edits पैकी 67 grid पानांवर (Phase 7 rerun identical) | verified, model मर्यादा | isolated अक्षर segmentation/model |
+| lan54 (संस्कृत scan) | — | 3 → 7 edits (Phase 4); Phase 7: 6 edits | verified, partially mitigated | एवात्र→एवाच (mar+hin, conf 61→92) अजून हानिकारक; पयः→पयः॥ punctuation-append guard ने थांबवले. Margin 12 प्रयोग वाईट (validation 29 edits) नाकारला |
 | ऋणानुबंध | ऋणानुबंध | बरोबर ✓ | verified, fixed Phase 4 | mar+hin candidate |
 
 ## नियम

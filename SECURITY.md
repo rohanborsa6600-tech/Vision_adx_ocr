@@ -7,8 +7,8 @@
 - Secrets नाहीतच (local-only); `.env*` gitignore; `.env.example` फक्त नोंद.
 - दस्तऐवज content localStorage/sessionStorage मध्ये कधीही नाही.
 - Vendor assets SHA-256 ने पडताळले जातात (`npm run verify:integrity`).
-- File type/size validation Phase 2 मध्ये; malicious PDF संरक्षण Phase 8.
+- File type/size validation Phase 2 मध्ये; malicious PDF: corrupt/embedded-JS चाचणी Phase 7 मध्ये (scripting/XFA बंद).
   त्रुटी कधीही यश म्हणून दाखवायची नाही (typed errors).
 - OCR (Phase 3): worker/WASM/traineddata फक्त `vendor/ocr/` (त्याच origin);
   `cacheMethod: 'none'`; निकाल/दस्तऐवज web storage मध्ये नाही.
-  संस्कृत model bundle नाही — CDN वरून आणण्याचा मार्गच नाही.
+  संस्कृत model self-hosted bundle आहे (tessdata_fast, SHA-256 पडताळलेले, on-demand decode); CDN मार्ग नाही.
