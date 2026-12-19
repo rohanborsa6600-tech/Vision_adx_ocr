@@ -4,9 +4,9 @@
 यांचे editable Unicode DOCX मध्ये रूपांतरण. Hindi, Sanskrit (ऐच्छिक,
 on-demand) आणि English समर्थन नियोजित.
 
-> **स्थिती: Phase 3 — स्थानिक OCR engine (अप्रकाशित).** मराठी/हिन्दी/English
-> OCR पूर्णपणे उपकरणावर चालतो. संस्कृत model (`san.traineddata`) अजून
-> bundle केलेले नाही — ते self-host केल्याशिवाय संस्कृत OCR चालत नाही.
+> **स्थिती: Phase 4 — अचूकता + संस्कृत (अप्रकाशित).** मराठी/हिन्दी/
+> English/संस्कृत OCR पूर्णपणे उपकरणावर चालतो; संशयित शब्दांची
+> दुसरी तपासणी (candidate passes) आपोआप होते व नोंदवली जाते.
 > DOCX export Phase 6 मध्ये. Live site अजून जुनीच आहे; अपूर्ण build
 > कधीही auto-deploy होत नाही.
 
@@ -14,8 +14,8 @@ on-demand) आणि English समर्थन नियोजित.
 - दस्तऐवज उपकरणाबाहेर जात नाही. Google Drive OCR / Gemini / cloud OCR नाही.
 - सर्व dependencies self-hosted (`vendor/`), pinned, SHA-256 पडताळणीसह. CDN नाही.
 - मजकूर कधीही शोधून लावला/वगळला जात नाही; अनिश्चित मजकूर नोंदवला जातो.
-- अचूकतेचा दावा फक्त मोजमापाने. ऐतिहासिक baseline: CER 5.62% / WER 17.72%
-  (लहान कृत्रिम corpus; production certification नाही).
+- अचूकतेचा दावा फक्त मोजमापाने. Phase 4: corpus CER 3.32% / WER 9.28%,
+  validation CER 1.92% (लहान कृत्रिम corpus; production certification नाही).
 
 ## विकास
 ```sh

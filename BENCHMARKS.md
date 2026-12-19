@@ -64,3 +64,69 @@ Dataset कधीही manipulate करायचा नाही; अयशस
 खऱ्या जुन्या मराठी पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक आहेत
 (Phase 4 आधी) — कृत्रिम corpus वरचे आकडे खऱ्या पुस्तकांचे प्रतिनिधित्व
 करत नाहीत.
+
+## Phase 4 मोजमाप (2026-12-19, headless Chromium 159, खरा OCR)
+
+### Dev / holdout split (Phase 4 पासून)
+Tuning फक्त dev वर; holdout tuning साठी वापरला नाही (Phase 3 आकडे
+माहीत होते, हे प्रामाणिकपणे नोंदवले आहे). पूर्ण corpus/validation
+Phase 3 शी तुलना करण्यासाठीही दिले आहेत.
+- Dev corpus: clean, blur, letters0, letters32, sparse, shree0708, blank.
+  Holdout corpus: skew, faint, letters16.
+- Dev validation: river, marks, vowels, single, velanti, market, train,
+  old_ovi, smoke, lan54. Holdout validation: rain, reph, anusvara,
+  library, clinic, old_dasbodh, mill, lan70.
+
+### Root cause (controlled experiments, dev)
+- **mar unicharset मध्ये ङ, ऋ, ॐ, ॲ नाहीत** (traineddata तपासणी);
+  hin मध्ये ऋ, san मध्ये ङ/ऋ/ॐ आहेत. म्हणून वाङ्मय/ऋतू/ॐ हे mar ने
+  अशक्य — model मर्यादा, preprocessing दोष नाही. ॲ कोणत्याही model मध्ये
+  नाही (ॲल्युमिनियम → अल्युमिनियम कायम).
+- DAWG बंद, dpi 150/600, preserve_interword_spaces=0: काहीही फरक नाही.
+- Whole-page upscale 1.5/2×: grid/prose खराब, पण तक्ता market 4→0 edits.
+- tessdata_best mar (13.4 MB): अचूकता gain नाही, ~3× मंद — नाकारला.
+- Grid: gutter 2.2×→3.2× row-height + nukta/ZWJ/ZWNJ/stress blacklist:
+  letters0 54→49, letters32 20→18 edits (single pass).
+- Cell/row-strip OCR: मंद (~1s/call) व वाईट (row strips अक्षरे चिकटवतात).
+
+### Candidate passes (Phase 4 धोरण)
+संशयित शब्द (confidence <85 trigger; <90 किंवा Unicode/script दोष
+असल्यास replacement-योग्य) असतील तेव्हाच दुसरी तपासणी:
+mar+hin → mar+eng (फक्त script-garbage असल्यास) → san → adaptive →
+upscale2 (फक्त तक्ता-सदृश). Grid: mar+hin → hin. Replacement फक्त
+bbox-aligned शब्दाचा score (confidence − validity penalty) margin ने
+(गद्य 5, grid 10) जास्त असल्यास; प्रत्येक replacement नोंदवला जातो.
+Dictionary/invention नाही. स्वच्छ पाने candidate शिवाय (river/rain/
+mill वर 0 passes, वेळ/अचूकता regression नाही).
+
+### निकाल (auto, mar primary)
+| Set | Phase 3 CER/WER | Phase 4 single-pass | **Phase 4 multipass** |
+|---|---|---|---|
+| Corpus (2349/614) | 5.07% / 13.19% | 4.73% (111) / 11.89% | **3.32% (78) / 9.28% (57)** |
+| Corpus dev (1328/348) | — | 5.50% / 14.94% | **3.92% (52) / 12.07%** |
+| Corpus holdout (1021/266) | — | 3.72% / 7.89% | **2.55% (26) / 5.64%** |
+| Validation (1200/190) | 5.33% / 10.53% | 5.33% / 10.53% | **1.92% (23) / 6.32% (12)** |
+| Validation dev (753/120) | — | 5.58% / 10.83% | **1.99% (15) / 6.67%** |
+| Validation holdout (447/70) | — | 4.92% / 10.00% | **1.79% (8) / 5.71%** |
+
+**Corpus CER < 2% लक्ष्य गाठलेले नाही** (3.32%): उरलेल्या 78 edits
+पैकी 67 बाराखडी grid पानांवर (letters0 32, letters16 20, letters32 15)
+— isolated अक्षरांची model मर्यादा. गद्य/तक्ता/मिश्र मजकूर जवळपास स्वच्छ:
+train/clinic/market/old_ovi 0 edits; marks 10→6, vowels 5→2.
+ज्ञात regression: lan54 (संस्कृत scan) 3→7 edits — candidate passes
+तिथे हानिकारक ठरले, लपवलेले नाही. वाङ्मय अजून exact नाही
+(clean: वाद्य कायम, blur: वाङ्गय, PDF पहिले पान: वाङ्कय); अॅप → अप;
+ऋतू/ऋणानुबंध/ॐ बरोबर (hin/san candidate). Per-image तपशील:
+`tests/phase4-accuracy.csv`.
+
+### संस्कृत
+- Official tessdata_fast `san.traineddata` self-hosted
+  (`vendor/ocr/san.traineddata.gz.b64.1-4`, Apache-2.0, SHA-256
+  vendor/README.md मध्ये), on-demand load, runtime CDN नाही.
+- Scan-sa primary san: lan54 10, lan70 9 edits (mar multipass पेक्षा
+  वाईट — tessdata_fast san हे best_int mar पेक्षा या scan वर कमकुवत);
+  san+mar: 7/9. Synthetic श्लोक (vendor Noto font ने render, synthetic
+  म्हणून labelled): san/mar/san+mar तिन्ही 0 edits — सोपा font, पुरावा
+  मर्यादित.
+- गती: corpus multipass ~40s/10 पाने, validation ~23s/18 (हे यंत्र,
+  CPU-मर्यादित); single-pass ~10s/~5s. iPad Safari अपडताळलेली.

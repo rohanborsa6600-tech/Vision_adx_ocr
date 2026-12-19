@@ -22,3 +22,17 @@
 - CER/WER metrics + headless benchmark/smoke harness (`scripts/`).
 - Corpus auto CER 5.07%/WER 13.19% (baseline 5.62/17.72 पेक्षा चांगले;
   <5% लक्ष्य अजून नाही). Live site/deploy बदललेला नाही.
+
+## 0.4.0 — Phase 4 accuracy + Sanskrit (2026-12-19, अप्रकाशित)
+- Root cause: mar unicharset मध्ये ङ/ऋ/ॐ/ॲ नाहीत (hin: ऋ; san: ङ/ऋ/ॐ).
+- Selective candidate passes (फक्त संशयित शब्द असलेल्या पानांवर):
+  mar+hin, mar+eng (script-garbage), san, adaptive, upscale2 (तक्ता);
+  grid साठी mar+hin/hin. Score-margin replacement, सर्व नोंदवलेले;
+  dictionary/silent invention नाही. स्वच्छ पाने candidate शिवाय.
+- Grid gutter 3.2× row-height + nukta/ZWJ/ZWNJ/stress blacklist.
+- संस्कृत enabled: official tessdata_fast san.traineddata self-hosted
+  base64 asset (Apache-2.0, SHA-256 pinned), worker wrapper ने
+  on-demand decode; runtime CDN/external request नाही.
+- Dev/holdout split + per-image CSV (`tests/phase4-accuracy.csv`).
+- Corpus CER 5.07%→3.32% (लक्ष्य <2% गाठले नाही, grid मर्यादा),
+  validation CER 5.33%→1.92%. Live/deploy बदललेला नाही.

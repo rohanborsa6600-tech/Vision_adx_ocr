@@ -7,14 +7,14 @@
 - GitHub Pages URL तोच; deploy फक्त manual approval ने (workflow_dispatch).
 - Sanskrit ऐच्छिक, on-demand (मोठे model); खरे पुस्तक scan Phase 3 पूर्वी.
 
-## Stack (Phase 3 पर्यंत)
+## Stack (Phase 4 पर्यंत)
 - Vanilla ES modules + JSDoc types; zero npm dependencies; Node >= 20 tooling
   (`node --test`, stdlib build/lint scripts). कारण: iPad Safari सुसंगतता,
   कमी dependency धोका, reproducible build, मोफत hosting. TypeScript/Vite
   गरज पडल्यास नंतर मोजमापाने — आत्ता अनावश्यक गुंतागुंत नाही.
 - Runtime assets self-hosted: Tesseract.js 5.1.1 + WASM core, PDF.js 6.5.438,
   JSZip 3.10.1, Noto Sans Devanagari (Fontsource 5.3.2) — `vendor/README.md`,
-  `vendor/SHA256SUMS` पहा. mar/hin/eng traineddata repo मध्ये; san नाही.
+  `vendor/SHA256SUMS` पहा. mar/hin/eng traineddata repo मध्ये; san (tessdata_fast) base64 asset म्हणून, worker wrapper ने on-demand decode.
 
 ## रचना
 ```
@@ -22,8 +22,9 @@ index.html            shell (strict CSP)
 src/main.js           shell bootstrap
 src/core/             config, unicode validation, errors
 src/ocr/              preprocess (deskew/Otsu/adaptive/contrast/blank),
-                      engine (self-hosted Tesseract.js worker), result
-                      normalization, CER/WER metrics
+                      grid, engine (self-hosted Tesseract.js workers),
+                      candidates (Phase 4 दुसरी तपासणी), worker-wrapper
+                      (san .b64 decode), result, CER/WER metrics
 src/docx/             export contract (Phase 6)
 src/ui/               viewer (Phase 2) + OCR panel (Phase 3)
 src/workers/          worker wiring नोंद (engine.js मध्ये प्रत्यक्ष)
@@ -53,3 +54,11 @@ confidence `null`, reading order, कमी-आत्मविश्वास �
 करून config मध्ये `available: true` करावे लागेल.
 Cancel = worker terminate (Tesseract ला soft-cancel नाही); retry =
 नवीन worker. निकाल फक्त स्मृतीत; web storage मध्ये दस्तऐवज नाही.
+
+## OCR pipeline (Phase 4 candidate passes)
+Primary pass नंतर संशयित शब्द असल्यासच selective candidate passes:
+mar+hin (ऋ), mar+eng (मिश्र English garbage), san (ङ/ॐ), adaptive
+preprocessing, upscale2 (तक्ता-सदृश); grid पानांवर mar+hin/hin.
+Replacement फक्त bbox-aligned score-margin पुराव्याने; सर्व
+replacements result मध्ये नोंदवलेले. Dictionary/invention नाही.
+जास्तीत जास्त 3 workers (primary + 2 candidate LRU cache).

@@ -8,7 +8,8 @@ commit/push → remote/CI पडताळणी → मराठी अहवा
 - Phase 2: premium UI, import, preview, thumbnails, zoom ✅
 - Phase 3: local OCR engine (Tesseract.js), model निवड मोजमाप ✅
   (खरे पुस्तक scan अजून मिळालेले नाहीत — Phase 4 पूर्वअट)
-- Phase 4: Marathi/Hindi/Sanskrit/English अचूकता; Sanskrit on-demand निर्णय
+- Phase 4: Marathi/Hindi/Sanskrit/English अचूकता; Sanskrit on-demand ✅
+  (corpus CER 3.32%; <2% लक्ष्य grid मर्यादेमुळे गाठले नाही)
 - Phase 5: layout, tables, columns, reading order
 - Phase 6: Unicode DOCX export + ५-पट पडताळणी
 - Phase 7: accuracy optimization, benchmarking, regression

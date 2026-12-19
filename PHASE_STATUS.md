@@ -23,5 +23,16 @@
   Unit tests 33/33, lint/integrity/fixtures/build OK, UI smoke
   (प्रतिमा/blank/251-पानी PDF पहिले पान) OK. iPad Safari अपडताळलेली.
   Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
-- पुढील: Phase 4 (अचूकता) — आधी Rohan कडून खऱ्या मराठी पुस्तकांचे
-  scan + संदर्भ मजकूर आवश्यक; संस्कृत asset निर्णयही तेव्हाच.
+- Phase 4 ✅ अचूकता + संस्कृत (2026-12-19, अप्रकाशित): root cause —
+  mar unicharset मध्ये ङ/ऋ/ॐ/ॲ नाहीत; selective candidate passes
+  (mar+hin/mar+eng/san/adaptive/upscale2, grid mar+hin/hin) फक्त
+  संशयित शब्दांवर, score-margin ने replacement, सर्व नोंदवलेले,
+  dictionary/invention नाही. Grid gutter 3.2× + nukta/ZWJ blacklist.
+  संस्कृत: official tessdata_fast san self-hosted (.b64, Apache-2.0,
+  SHA-256 pinned), on-demand, UI enabled. Dev/holdout split नोंदवला.
+  Benchmark: corpus CER 5.07%→**3.32%**/WER 13.19%→9.28% (लक्ष्य <2%
+  **गाठले नाही** — grid पाने model-मर्यादित), validation 5.33%→**1.92%**.
+  Unit tests 40/40, lint/integrity/fixtures/build + UI smoke OK.
+  Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
+- पुढील: Phase 5 (layout/tables/columns) — मंजुरीनंतरच. खऱ्या जुन्या
+  मराठी पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक आहेत.
