@@ -54,14 +54,60 @@
     </section>
     <aside id="ocr-panel" aria-label="OCR मजकूर">
       <h2>OCR मजकूर</h2>
-      <p class="empty">अजून मजकूर नाही. OCR engine Phase 3 मध्ये येईल — तोपर्यंत कोणताही बनावट निकाल दाखवला जाणार नाही.</p>
-      <button id="ocr-btn" type="button" disabled title="Phase 3 मध्ये उपलब्ध">OCR चालवा (Phase 3)</button>
+      <fieldset class="ocr-langs">
+        <legend>भाषा</legend>
+        <label><input type="checkbox" name="ocr-lang" value="mar" checked> मराठी</label>
+        <label><input type="checkbox" name="ocr-lang" value="hin"> हिन्दी</label>
+        <label><input type="checkbox" name="ocr-lang" value="eng"> English</label>
+        <span class="lang-hint">मिश्र English मजकुरासाठी English निवडा.</span>
+        <label class="lang-unavailable"><input type="checkbox" name="ocr-lang" value="san" disabled>
+          संस्कृत (model अजून उपलब्ध नाही)</label>
+      </fieldset>
+      <div class="ocr-options">
+        <label>पूर्वप्रक्रिया
+          <select id="ocr-mode">
+            <option value="auto" selected>स्वयंचलित (मोजमापावर आधारित)</option>
+            <option value="raw">मूळ (raw)</option>
+            <option value="contrast">Contrast</option>
+            <option value="otsu">Otsu</option>
+            <option value="adaptive">Adaptive</option>
+            <option value="deskew">Deskew (फक्त तिरकसपणा)</option>
+            <option value="deskew-contrast">Deskew + Contrast</option>
+            <option value="deskew-otsu">Deskew + Otsu</option>
+            <option value="grid">बाराखडी grid (gutter विस्तार)</option>
+          </select>
+        </label>
+        <label>पान रचना (PSM)
+          <select id="ocr-psm">
+            <option value="auto" selected>स्वयंचलित</option>
+            <option value="3">3 — स्वयंचलित layout</option>
+            <option value="6">6 — एकसमान मजकूर गट</option>
+            <option value="11">11 — विरळ मजकूर (sparse)</option>
+          </select>
+        </label>
+      </div>
+      <div class="ocr-actions">
+        <button id="ocr-btn" type="button" class="primary" disabled>हे पान OCR करा</button>
+        <button id="ocr-all-btn" type="button" disabled>सर्व पाने OCR करा</button>
+        <button id="ocr-cancel-btn" type="button" disabled>रद्द करा</button>
+        <button id="ocr-retry-btn" type="button" disabled>पुन्हा प्रयत्न</button>
+      </div>
+      <p id="ocr-empty" class="empty">अजून मजकूर नाही. OCR पूर्णपणे या उपकरणावर चालतो; दस्तऐवज कुठेही पाठवला जात नाही.</p>
+      <p id="ocr-meta" class="ocr-meta" aria-live="polite"></p>
+      <label class="ocr-text-label" for="ocr-text">मजकूर (संपादन शक्य)</label>
+      <textarea id="ocr-text" rows="14" lang="mr" placeholder="OCR मजकूर इथे येईल…"></textarea>
+      <div id="ocr-highlight" aria-label="कमी आत्मविश्वासाचे शब्द"></div>
+      <div class="ocr-actions">
+        <button id="ocr-copy-btn" type="button" disabled>Copy</button>
+        <button id="ocr-download-btn" type="button" disabled>.txt डाउनलोड</button>
+        <button type="button" disabled title="Phase 6 मध्ये उपलब्ध">DOCX (Phase 6)</button>
+      </div>
     </aside>
   </div>
 </main>
 <input id="file-input" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
 <footer>
-  <p>Phase 2 — UI, आयात व पूर्वावलोकन. OCR Phase 3 मध्ये. कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+  <p>Phase 3 — स्थानिक OCR (मराठी/हिन्दी/English). संस्कृत model अजून उपलब्ध नाही. कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
 </footer>
 <script type="module" src="src/main.js"></script>
 </body>

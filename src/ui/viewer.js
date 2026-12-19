@@ -1,16 +1,18 @@
-// Document viewer (Phase 2): import + preview only. No OCR (Phase 3).
+// Document viewer (Phase 2 preview + Phase 3 OCR page rendering).
 // All processing is local; files never leave the device.
 import { validateImport, formatBytes } from './import-validation.js';
 import { ViewerState, fitScale, thumbnailScale } from './viewer-state.js';
+import { toGrayscale } from '../ocr/preprocess.js';
 
 const $ = (id) => document.getElementById(id);
 
-export function initViewer() {
+export function initViewer({ onDocumentChange, onPageChange } = {}) {
   const state = new ViewerState();
   let pdfDoc = null;          // PDF.js document proxy
   let pdfLib = null;
   let imageUrl = null;        // object URL for image documents
   let renderTask = null;      // current PDF.js render task (cancellable)
+  let currentFile = null;     // kept for OCR re-render at print resolution
   const els = {
     dropzone: $('dropzone'), workspace: $('workspace'), fileInput: $('file-input'),
     status: $('status'), error: $('error'), meta: $('doc-meta'),
@@ -34,6 +36,7 @@ export function initViewer() {
     }
   }
   function syncToolbar() {
+    if (onPageChange && state.hasDocument) onPageChange(state.page);
     els.pageInput.value = state.page || 1;
     els.pageInput.max = state.pageCount || 1;
     els.pageCount.textContent = state.pageCount;
@@ -61,6 +64,7 @@ export function initViewer() {
     if (renderTask) { try { renderTask.cancel(); } catch { /* already done */ } renderTask = null; }
     if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; }
     if (imageUrl) { URL.revokeObjectURL(imageUrl); imageUrl = null; }
+    currentFile = null;
     els.thumbs.replaceChildren();
   }
 
@@ -82,7 +86,9 @@ export function initViewer() {
       syncToolbar();
       await renderCurrentPage();
       buildThumbnails(); // async, on-demand, generation-guarded
-      setStatus(`“${state.name}” उघडले — ${state.pageCount} पाने. OCR Phase 3 मध्ये.`);
+      currentFile = file;
+      setStatus(`“${state.name}” उघडले — ${state.pageCount} पाने. OCR साठी तयार.`);
+      if (onDocumentChange) onDocumentChange(state);
     } catch (err) {
       cleanupDocument();
       state.closeDocument();
@@ -225,6 +231,63 @@ export function initViewer() {
     return btn;
   }
 
+  /**
+   * Render one page at OCR resolution (~300 dpi for PDF, capped for
+   * memory) and return its grayscale buffer. Page-by-page: the canvas
+   * is released before returning, so large PDFs stay bounded.
+   */
+  async function renderPageGray(pageNumber) {
+    if (!state.hasDocument) throw new Error('No document open');
+    const canvas = document.createElement('canvas');
+    try {
+      let dpi = 300;
+      if (state.kind === 'pdf') {
+        const page = await pdfDoc.getPage(pageNumber);
+        const base = page.getViewport({ scale: 1 });
+        let scale = 300 / 72;
+        const maxPixels = 12 * 1024 * 1024;
+        if (base.width * scale * base.height * scale > maxPixels) {
+          scale = Math.sqrt(maxPixels / (base.width * base.height));
+        }
+        if (base.width * scale > 3600) scale = 3600 / base.width;
+        dpi = Math.round(scale * 72);
+        const viewport = page.getViewport({ scale });
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        page.cleanup();
+      } else {
+        const img = els.image;
+        const nw = img.naturalWidth || 1;
+        const nh = img.naturalHeight || 1;
+        let scale = 1;
+        if (nw < 1400) scale = Math.min(2, 2800 / nw);
+        if (nw * scale > 3600) scale = 3600 / nw;
+        canvas.width = Math.max(1, Math.round(nw * scale));
+        canvas.height = Math.max(1, Math.round(nh * scale));
+        dpi = Math.round(150 * scale);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return {
+        gray: toGrayscale(image.data, canvas.width, canvas.height),
+        width: canvas.width, height: canvas.height, dpi,
+      };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
   // --- wiring -------------------------------------------------------------
   $('open-btn').addEventListener('click', () => els.fileInput.click());
   els.dropzone.addEventListener('click', () => els.fileInput.click());
@@ -265,6 +328,7 @@ export function initViewer() {
     state.closeDocument();
     els.workspace.hidden = true;
     els.dropzone.hidden = false;
+    if (onDocumentChange) onDocumentChange(state);
     setStatus('दस्तऐवज बंद केला.');
     setError('');
   });
@@ -281,5 +345,5 @@ export function initViewer() {
     resizeTimer = setTimeout(renderCurrentPage, 200);
   });
   setStatus('दस्तऐवज निवडा — PDF किंवा प्रतिमा. प्रक्रिया पूर्णपणे स्थानिक आहे.');
-  return { state, openFile };
+  return { state, openFile, renderPageGray, getFile: () => currentFile };
 }
