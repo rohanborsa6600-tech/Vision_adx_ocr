@@ -2,7 +2,8 @@
 // synthetic — they verify export fidelity, not OCR accuracy).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import {
   buildDocxParts, generateDocx, planPage, authoritativeUnits,
 } from '../../src/docx/docx.js';
@@ -11,7 +12,16 @@ import { validateDocx, extractParagraphs, checkXmlWellFormed }
 import { buildPageStructure, detectRuledTable }
   from '../../src/layout/layout.js';
 
-const JSZip = createRequire(import.meta.url)('../../vendor/zip/jszip.min.js');
+// Load vendor JSZip UMD without require(): package type is module,
+// so Node require() of the .js vendor file would treat it as ESM.
+const JSZip = (() => {
+  const code = readFileSync(new URL('../../vendor/zip/jszip.min.js', import.meta.url), 'utf8');
+  const sandbox = { module: { exports: {} }, exports: {}, console,
+    Buffer, setImmediate, clearImmediate, Uint8Array, ArrayBuffer };
+  sandbox.self = sandbox; sandbox.global = sandbox;
+  vm.runInNewContext(code, sandbox);
+  return sandbox.module.exports.default || sandbox.module.exports;
+})();
 
 const page = (n, blocks, extra = {}) => ({
   page: n, width: 1000, height: 1400, blocks, ...extra,

@@ -8,11 +8,20 @@ import { writeFileSync, mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import { generateDocx, authoritativeUnits, normWs } from '../src/docx/docx.js';
 import { validateDocx } from '../src/docx/validate.js';
 
-const JSZip = createRequire(import.meta.url)('../vendor/zip/jszip.min.js');
+// Load vendor JSZip UMD without require(): package type is module,
+// so Node require() of the .js vendor file would treat it as ESM.
+const JSZip = (() => {
+  const code = readFileSync(new URL('../vendor/zip/jszip.min.js', import.meta.url), 'utf8');
+  const sandbox = { module: { exports: {} }, exports: {}, console,
+    Buffer, setImmediate, clearImmediate, Uint8Array, ArrayBuffer };
+  sandbox.self = sandbox; sandbox.global = sandbox;
+  vm.runInNewContext(code, sandbox);
+  return sandbox.module.exports.default || sandbox.module.exports;
+})();
 const out = process.argv[2] || 'vision-adx-ocr-phase6-sample.docx';
 
 // 1x1 PNG placeholder image so the sample exercises media embedding.
