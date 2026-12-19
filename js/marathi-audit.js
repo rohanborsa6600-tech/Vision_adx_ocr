@@ -21,7 +21,7 @@ window.MarathiAudit = {
   },
 
   analyze(rawText) {
-    const normalized = this.normalizeSafe(rawText);
+    const normalized = rawText;
     const suggestions = [];
 
     const rules = [
@@ -75,6 +75,14 @@ window.MarathiAudit = {
       }
     ];
 
+    const proposedText = this.normalizeSafe(rawText);
+    if (proposedText !== rawText) {
+      suggestions.push({
+        original: rawText, proposed: proposedText, index: 0,
+        reason: "संपूर्ण पानाचे Unicode व मात्रा सामान्यीकरण"
+      });
+    }
+
     rules.forEach((rule) => {
       let m;
       while ((m = rule.regex.exec(normalized)) !== null) {
@@ -85,6 +93,7 @@ window.MarathiAudit = {
         if (original !== proposed) {
           suggestions.push({
             uid: `${rule.id}_${m.index}_${Math.random().toString(36).slice(2, 6)}`,
+            index: m.index,
             original,
             proposed,
             reason: rule.reason
@@ -101,6 +110,8 @@ window.MarathiAudit = {
 
   applySuggestion(text, suggestion) {
     if (!text || !suggestion) return text;
-    return text.replace(suggestion.original, suggestion.proposed);
+    const { index, original, proposed } = suggestion;
+    if (!Number.isInteger(index) || !text.startsWith(original, index)) return text;
+    return text.slice(0, index) + proposed + text.slice(index + original.length);
   }
 };

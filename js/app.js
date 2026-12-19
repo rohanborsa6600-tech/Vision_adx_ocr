@@ -7,6 +7,8 @@
  * - XSS-safe DOM rendering (textContent only)
  */
 
+const persistSession = document.getElementById("persistSession");
+persistSession.checked = false;
 const STORAGE_KEY = "vision_adx_ocr_option_a_v3";
 
 const state = {
@@ -15,7 +17,6 @@ const state = {
   activePageIndex: 0,
   isProcessing: false,
   isPaused: false,
-  abortRequested: false,
   currentSuggestions: []
 };
 
@@ -42,7 +43,8 @@ const reportWarnings = document.getElementById("reportWarnings");
 // Online-only: actively unregister any old Service Workers and clear old caches
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.getRegistrations().then((regs) => {
-    regs.forEach((reg) => reg.unregister());
+    const scope = new URL("./", location.href).href;
+    regs.filter(reg => reg.scope === scope).forEach(reg => reg.unregister());
   }).catch(() => {});
 }
 if ("caches" in window) {
@@ -74,8 +76,8 @@ function restoreSavedSession() {
           file: null,
           fileSize: s.fileSize || 0,
           name: s.name,
-          status: "restored",
-          totalPages: s.totalPages || s.pages.length,
+          status: s.complete ? "restored" : "review",
+          totalPages: s.totalPages,
           donePages: s.pages.length,
           pages: s.pages
         });
@@ -86,10 +88,13 @@ function restoreSavedSession() {
       updateInspector();
       globalStatus.textContent = "मागील सत्रातील संपादित मजकूर पुनर्प्राप्त केला ✓";
     }
-  } catch (_) {}
+  } catch (_) {
+    alert("जतन केलेले सत्र उघडता आले नाही.");
+  }
 }
 
 function saveSession() {
+  if (!persistSession.checked) return;
   try {
     const serializable = {
       activeItemId: state.activeItemId,
@@ -101,10 +106,18 @@ function saveSession() {
           name: item.name,
           fileSize: item.file ? item.file.size : item.fileSize || 0,
           totalPages: item.totalPages,
+          // Previews and figures are intentionally excluded from browser storage.
+          complete: canExport(item) && !item.pages.some(p => p.pageModel.report.figures),
           pages: item.pages.map((p) => ({
             pageNum: p.pageNum,
             previewUrl: "",
             text: p.text,
+            rawText: p.rawText,
+            normalizedText: p.normalizedText,
+            review: p.review,
+            isBlank: p.isBlank,
+            effectiveDpi: p.effectiveDpi,
+            requestedDpi: p.requestedDpi,
             confidence: p.confidence,
             error: p.error || false,
             userEdited: p.userEdited || false,
@@ -114,6 +127,7 @@ function saveSession() {
                   pageHeightTwips: p.pageModel.pageHeightTwips,
                   margins: p.pageModel.margins,
                   report: p.pageModel.report,
+                  literal: p.pageModel.literal,
                   elements: (p.pageModel.elements || []).filter((e) => e.type !== "image")
                 }
               : null
@@ -121,12 +135,48 @@ function saveSession() {
         }))
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-  } catch (_) {}
+  } catch (_) {
+    persistSession.checked = false;
+    alert("सत्र जतन झाले नाही. उपलब्ध जागा आणि ब्राउझरच्या परवानग्या तपासा.");
+  }
 }
 
+function clearSession() {
+  persistSession.checked = false;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (_) {
+    alert("जुने सत्र मिटवता आले नाही. ब्राउझरची साइट माहिती तपासा.");
+  }
+}
+
+persistSession.addEventListener("change", () => {
+  if (!persistSession.checked) return clearSession();
+  if (!state.queue.length) restoreSavedSession();
+  else saveSession();
+});
+document.getElementById("clearSession").addEventListener("click", clearSession);
+
+function selectedScale() {
+  return Number(dpiSelect.value) / 72;
+}
+
+function showDpi(page) {
+  dpiLabel.textContent = page?.effectiveDpi
+    ? `पान: ${page.effectiveDpi} DPI (निवड ${page.requestedDpi})`
+    : page ? "प्रतिमा" : `${dpiSelect.value} DPI`;
+}
 dpiSelect.addEventListener("change", () => {
-  const val = parseFloat(dpiSelect.value);
-  dpiLabel.textContent = `${Math.round(val * 100)} DPI`;
+  const item = state.queue.find(q => q.id === state.activeItemId);
+  showDpi(item?.pages[state.activePageIndex]);
+});
+
+const performanceMode = document.getElementById("performanceMode");
+performanceMode.value = initialMode();
+performanceMode.addEventListener("change", configureMode);
+configureMode();
+document.getElementById("closeAudit").addEventListener("click", () => {
+  auditDrawer.style.display = "none";
 });
 
 dropzone.addEventListener("click", () => fileInput.click());
@@ -183,125 +233,203 @@ async function handleFiles(fileList) {
   processQueue();
 }
 
-async function processSinglePage(item, pageNum, scale) {
+function ocrSettings() {
+  return {
+    ...performanceSettings(),
+    model: document.getElementById("ocrModel").value,
+    kind: document.getElementById("ocrKind").value,
+    hindi: document.getElementById("hinOCR").checked,
+    english: document.getElementById("engOCR").checked,
+    selectReading: document.getElementById("selectReading").checked,
+    otsu: binarizeToggle.checked
+  };
+}
+
+async function processSinglePage(item, pageNum, scale, settings = ocrSettings()) {
   globalStatus.textContent = `${item.name} • पेज ${pageNum}/${item.totalPages} इमेज रेंडर होत आहे...`;
 
   const rendered = await window.PDFSlicer.renderPageToImage(item.docHandle, pageNum, {
     scale,
-    binarize: binarizeToggle.checked
+    binarize: false, keepCanvas: true, pixels: settings.pixels, signal: item.controller?.signal
   });
+  try {
+    return await recognizeRendered(item, pageNum, scale, settings, rendered);
+  } finally {
+    rendered.canvas.width = rendered.canvas.height = 0;
+  }
+}
 
-  if (state.abortRequested || state.isPaused) return null;
+async function recognizeRendered(item, pageNum, scale, settings, rendered) {
+  if (item.controller?.signal.aborted) return null;
 
-  let ocrRes = { text: "", confidence: 100, blocks: [], paragraphs: [], lines: [], words: [] };
+  let ocrRes = { text: "", confidence: null, blocks: [], paragraphs: [], lines: [], words: [] };
   let extractedFigures = [];
+  let incomplete = false;
 
   if (!rendered.isBlank) {
-    ocrRes = await window.LocalOCREngine.recognizePage(rendered.ocrDataUrl, (msg) => {
-      if (!state.isPaused && !state.abortRequested) {
+    ocrRes = await window.LocalOCREngine.recognizePage(rendered.ocrBlob, (msg) => {
+      if (!state.isPaused && !item.controller?.signal.aborted) {
         globalStatus.textContent = `${item.name} • पेज ${pageNum}/${item.totalPages} (${msg})`;
       }
-    });
+    }, { ...settings, image: rendered.canvas, signal: item.controller?.signal });
+    rendered.ocrBlob = null;
 
-    if (extractFiguresToggle.checked && !state.abortRequested && !state.isPaused) {
-      const textBoxes = (ocrRes.lines || []).map((l) => l.bbox).filter(Boolean);
-      extractedFigures = await window.PDFSlicer.extractNonTextFigures(
-        rendered.previewDataUrl,
-        rendered.widthPx,
-        rendered.heightPx,
-        textBoxes
-      );
+    if (extractFiguresToggle.checked && !item.controller?.signal.aborted) {
+      try {
+        const textBoxes = (ocrRes.sourceLines || ocrRes.lines || []).map(line => line?.bbox).filter(Boolean);
+        extractedFigures = await window.PDFSlicer.extractNonTextFigures(
+          rendered.canvas, rendered.widthPx, rendered.heightPx, textBoxes
+        );
+        const bytes = extractedFigures.reduce((n, f) => n + f.blob.size, 0);
+        const retained = (item.figureBytes || 0) - (item.pages?.[pageNum - 1]?.figureBytes || 0);
+        if (retained + bytes > settings.figuresMiB * 1048576) {
+          extractedFigures = [];
+          incomplete = true;
+          ocrRes.review?.flags.push("आकृत्यांची स्मृती मर्यादा गाठली. लहान संच किंवा आकृत्यांशिवाय पुन्हा स्कॅन करा.");
+        }
+      } catch {
+        incomplete = true;
+      }
     }
   }
 
-  const pageModel = window.LayoutAnalyzer.analyzePage(ocrRes, rendered, extractedFigures);
+  // Keep recognition output available even if a later reconstruction step fails.
+  const rawText = LayoutAnalyzer.sourceText(ocrRes);
+  let pageModel;
+  try {
+    pageModel = LayoutAnalyzer.analyzePage(ocrRes, rendered, extractedFigures);
+  } catch {
+    incomplete = true;
+    pageModel = LayoutAnalyzer.analyzePage({ text: rawText, confidence: ocrRes.confidence }, rendered);
+  }
+  if (ocrRes.review) {
+    pageModel.report.warnings.push(...ocrRes.review.flags);
+    if (ocrRes.review.choices.length) pageModel.report.warnings.push("पर्यायी वाचन देवनागरी ऑडिटमध्ये तपासा.");
+  }
+  if (incomplete) pageModel.report.warnings.push("पुनर्रचना अपूर्ण आहे. पुन्हा स्कॅन करा.");
 
+  let preview;
+  if (state.activeItemId === item.id && state.activePageIndex === pageNum - 1) {
+    try { preview = await PDFSlicer.preview(rendered.canvas, settings.preview); }
+    catch { pageModel.report.warnings.push("पूर्वदृश्य उपलब्ध नाही."); }
+  }
   return {
-    pageNum,
-    previewUrl: rendered.previewDataUrl,
+    pageNum, preview,
+    previewUrl: "",
+    figureBytes: extractedFigures.reduce((n, f) => n + f.blob.size, 0),
     text: pageModel.plainText,
+    rawText,
+    normalizedText: rawText.normalize("NFC"),
+    review: ocrRes.review,
+    isBlank: rendered.isBlank,
+    requestedDpi: Math.round(scale * 72),
+    effectiveDpi: rendered.effectiveDpi,
     confidence: pageModel.report.avgConfidence,
     pageModel,
     userEdited: false,
-    error: false
+    error: incomplete
   };
 }
 
+function pagesComplete(item) {
+  return Number.isInteger(item.totalPages) && item.totalPages > 0 &&
+    item.donePages === item.totalPages && item.pages.length === item.totalPages &&
+    Array.from(item.pages).every((page, index) =>
+      page?.pageNum === index + 1 && page.error === false &&
+      Array.isArray(page.pageModel?.elements) &&
+      (page.isBlank || page.userEdited || page.pageModel.elements.length > 0) &&
+      (page.isBlank === true || page.text?.trim())
+    );
+}
+
+function canExport(item) {
+  return Boolean(item && !item.retrying &&
+    ["done", "restored"].includes(item.status) && pagesComplete(item));
+}
+
+function refreshStatus(item) {
+  if (item.file && item.donePages === item.totalPages && item.status !== "processing") {
+    item.status = pagesComplete(item) ? "done" : "review";
+  }
+}
+
 async function processQueue() {
-  if (state.isProcessing || state.isPaused) return;
-  const nextItem = state.queue.find((q) => q.status === "queued" || q.status === "processing");
-  if (!nextItem) {
-    globalStatus.textContent = "सर्व फाईल्स पूर्ण झाल्या ✓";
+  if (state.isProcessing || state.isPaused || state.queue.some(item => item.retrying)) return;
+  const item = state.queue.find(q => q.status === "queued");
+  if (!item) {
+    globalStatus.textContent = state.queue.some(q => !canExport(q))
+      ? "अपूर्ण पाने तपासा. त्रुटी असल्यास पुन्हा प्रयत्न करा."
+      : state.queue.length ? "सर्व फाईल्स पूर्ण झाल्या ✓" : "तयार";
     return;
   }
 
   state.isProcessing = true;
-  state.abortRequested = false;
-  nextItem.status = "processing";
+  clearTimeout(state.idleTimer);
+  item.status = "processing";
+  item.controller = new AbortController();
+  const { signal } = item.controller;
+  item.settings ??= ocrSettings();
+  item.scale ??= selectedScale();
+  const { batch, mode } = item.settings;
   renderQueue();
-
   try {
-    if (!nextItem.docHandle) {
-      globalStatus.textContent = `${nextItem.name} उघडत आहे...`;
-      nextItem.docHandle = await window.PDFSlicer.openDocument(nextItem.file);
-      nextItem.totalPages = nextItem.docHandle.numPages;
-    }
-
-    const scale = parseFloat(dpiSelect.value) || 2.6;
-
-    for (let p = nextItem.donePages + 1; p <= nextItem.totalPages; p++) {
-      if (state.isPaused || state.abortRequested) {
-        state.isProcessing = false;
-        globalStatus.textContent = "प्रोसेसिंग थांबवले (Paused)";
-        renderQueue();
-        return;
-      }
-
+    globalStatus.textContent = item.name + " उघडत आहे…";
+    item.docHandle = await PDFSlicer.openDocument(item.file, signal);
+    item.totalPages = item.docHandle.numPages;
+    for (let p = item.donePages + 1; p <= item.totalPages; p++) {
+      if (signal.aborted || state.isPaused) break;
+      let page;
       try {
-        const pageResult = await processSinglePage(nextItem, p, scale);
-        if (!pageResult) {
-          state.isProcessing = false;
-          renderQueue();
-          return;
+        page = await processSinglePage(item, p, item.scale, item.settings);
+      } catch (error) {
+        if (signal.aborted) break;
+        if (error.name === "ModelLoadError") {
+          // Stop at the last completed page. Never repeat a bad download for the whole PDF.
+          throw new Error(`पान ${p} • ${error.message}`);
         }
-        nextItem.pages.push(pageResult);
-      } catch (pageErr) {
-        console.error(`Page ${p} error:`, pageErr);
-        nextItem.pages.push({
-          pageNum: p,
-          previewUrl: "",
-          text: `[पेज ${p} वाचताना त्रुटी: ${pageErr.message}]`,
-          confidence: 0,
-          pageModel: null,
-          userEdited: false,
-          error: true
-        });
+        page = { pageNum: p, previewUrl: "", text: "", errorMessage: error.message,
+          confidence: null, pageModel: null, userEdited: false, error: true };
       }
-
-      nextItem.donePages = p;
-      saveSession();
-      renderQueue();
-
-      if (state.activeItemId === nextItem.id && (state.activePageIndex === p - 1 || p === 1)) {
-        if (p === 1) state.activePageIndex = 0;
+      if (!page || signal.aborted) break;
+      item.figureBytes = (item.figureBytes || 0) + (page.figureBytes || 0);
+      item.pages.push(page);
+      item.donePages = p;
+      if (state.activeItemId === item.id && state.activePageIndex === p - 1) {
         updateInspector();
+      } else {
+        page.preview = null;
       }
+      renderQueue();
+      if (p % batch === 0) {
+        saveSession();
+        await item.docHandle.pdfDoc?.cleanup();
+        // Periodically retire the high-water WASM heap without parallel workers.
+        if (p < item.totalPages && mode !== "high") await LocalOCREngine.release();
+      }
+      await yieldToBrowser(mode === "low" ? 30 : 0);
     }
-
-    nextItem.status = "done";
-    await window.PDFSlicer.closeDocument(nextItem.docHandle);
-    nextItem.docHandle = null;
-  } catch (err) {
-    console.error(err);
-    nextItem.status = "error";
-    nextItem.errorMsg = err.message;
-    globalStatus.textContent = `त्रुटी: ${err.message}`;
+    item.status = item.donePages < item.totalPages ? "queued" : pagesComplete(item) ? "done" : "review";
+  } catch (error) {
+    item.status = "error";
+    item.errorMsg = error.message;
+  } finally {
+    await PDFSlicer.closeDocument(item.docHandle);
+    item.docHandle = null;
+    if (signal.aborted || state.isPaused || item.totalPages > 1 || mode === "low") {
+      await LocalOCREngine.release();
+    }
+    item.controller = null;
+    state.isProcessing = false;
+    if (LocalOCREngine.worker) {
+      state.idleTimer = setTimeout(() => {
+        if (!state.isProcessing && !state.queue.some(q => q.retrying)) LocalOCREngine.release();
+      }, 15000);
+    }
+    saveSession();
+    renderQueue();
+    if (state.isPaused) globalStatus.textContent = "थांबवले. पूर्ण पाने या टॅबमध्ये सुरक्षित आहेत.";
+    else processQueue();
   }
-
-  state.isProcessing = false;
-  saveSession();
-  renderQueue();
-  processQueue();
 }
 
 function renderQueue() {
@@ -345,6 +473,7 @@ function renderQueue() {
     statusSpan.textContent =
       item.status === "done" || item.status === "restored"
         ? "पूर्ण ✓"
+        : item.status === "review" ? "तपासा"
         : item.status === "error"
         ? "त्रुटी"
         : `${item.donePages}/${item.totalPages || "?"} (${pct}%)`;
@@ -387,6 +516,44 @@ function renderQueue() {
     card.appendChild(header);
     card.appendChild(track);
     card.appendChild(meta);
+    const failures = item.pages.filter(p => p.error || (!p.isBlank && !p.text?.trim()));
+    if (failures.length || item.status === "error") {
+      const issue = document.createElement("button");
+      issue.type = "button";
+      issue.className = "mini-btn";
+      issue.textContent = item.status === "error"
+        ? (item.errorMsg || "फाइल उघडता आली नाही") + " • पुन्हा प्रयत्न"
+        : "अपूर्ण पाने " + failures.map(p => p.pageNum).join(", ");
+      issue.onclick = event => {
+        event.stopPropagation();
+        state.activeItemId = item.id;
+        if (item.status === "error") {
+          item.status = "queued";
+          processQueue();
+        } else {
+          state.activePageIndex = failures[0].pageNum - 1;
+          updateInspector();
+        }
+      };
+      card.appendChild(issue);
+    }
+    const changed = item.pages.filter(p => p?.review?.processing);
+    if (changed.length) {
+      const inspect = document.createElement("button");
+      inspect.className = "mini-btn";
+      inspect.type = "button";
+      inspect.textContent = "दोन्ही वाचने तपासा • पाने " + changed.length;
+      inspect.addEventListener("click", event => {
+        event.stopPropagation();
+        const current = state.activeItemId === item.id ? state.activePageIndex + 1 : 0;
+        const next = changed.find(p => p.pageNum > current) || changed[0];
+        state.activeItemId = item.id;
+        state.activePageIndex = next.pageNum - 1;
+        renderQueue();
+        updateInspector();
+      });
+      card.appendChild(inspect);
+    }
     queueList.appendChild(card);
   });
 }
@@ -396,14 +563,12 @@ async function removeQueueItem(id) {
   if (idx === -1) return;
   const item = state.queue[idx];
 
-  if (item.status === "processing") {
-    state.abortRequested = true;
-    await window.LocalOCREngine.terminate();
-    state.isProcessing = false;
-  }
-
-  await window.PDFSlicer.closeDocument(item.docHandle);
+  // Only the queue owner may reset isProcessing or release its document.
+  item.controller?.abort();
   state.queue.splice(idx, 1);
+  if (!item.controller && !state.isProcessing && !state.queue.length) {
+    await LocalOCREngine.release();
+  }
 
   if (state.activeItemId === id) {
     state.activeItemId = state.queue.length > 0 ? state.queue[0].id : null;
@@ -437,7 +602,7 @@ function renderLayoutReport(pageObj) {
     `तक्ते (Tables): ${r.tables}`,
     `चित्रे (Figures): ${r.figures}`,
     `फॉन्ट अंदाज: ${r.bodyFontPt} pt`,
-    `अचूकता अंदाज: ~${r.avgConfidence}%`
+    r.avgConfidence == null ? "OCR विश्वासपातळी: उपलब्ध नाही" : `OCR विश्वासपातळी: ${r.avgConfidence}%`
   ];
 
   chips.forEach((label) => {
@@ -455,13 +620,119 @@ function renderLayoutReport(pageObj) {
   }
 }
 
+// Create only the selected crop on demand. No extra images are stored with the page.
+function showNumbers(page) {
+  const panel = document.getElementById("numberReview");
+  const list = document.getElementById("numberRows");
+  const canvas = document.getElementById("numberCrop");
+  canvas.width = canvas.height = 0;
+  panel.hidden = true;
+  const toggle = document.getElementById("toggleNumbers");
+  const body = document.getElementById("numberBody");
+  body.hidden = true;
+  toggle.setAttribute("aria-expanded", "false");
+  list.onchange = toggle.onclick = null;
+  list.replaceChildren();
+  document.getElementById("numberText").textContent = "";
+  if (!page?.review?.visual?.length || !page.previewUrl) return;
+  const lines = page.review.visual;
+  panel.hidden = false;
+  const refresh = async () => {
+    if (body.hidden) {
+      canvas.width = canvas.height = 0;
+      return;
+    }
+    if (!list.length) {
+      lines.forEach((line, index) => list.add(new Option(line.text, index)));
+    }
+    const line = lines[list.selectedIndex];
+    if (!line) return;
+    // A changed reading need not have a one-to-one mapping to source lines.
+    document.getElementById("numberText").textContent = page.review.processing
+      ? page.rawText : line.text;
+    canvas.width = canvas.height = 0;
+    try { await pagePreviewImg.decode(); } catch { return; }
+    if (body.hidden || pagePreviewImg.src !== page.previewUrl || lines[list.selectedIndex] !== line) return;
+    const w = pagePreviewImg.naturalWidth, h = pagePreviewImg.naturalHeight;
+    const margin = Math.max(4, line.h * h * 0.25);
+    const x = Math.max(0, line.x * w - margin), y = Math.max(0, line.y * h - margin);
+    const width = Math.min(w - x, line.w * w + 2 * margin);
+    const height = Math.min(h - y, line.h * h + 2 * margin);
+    const zoom = Math.min(3, 3200 / width, 400 / height);
+    canvas.width = Math.ceil(width * zoom);
+    canvas.height = Math.ceil(height * zoom);
+    canvas.getContext("2d").drawImage(pagePreviewImg, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  };
+  list.onchange = refresh;
+  toggle.onclick = () => {
+    body.hidden = !body.hidden;
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    refresh();
+  };
+}
+
+let viewedPage, previewRequest;
+let previewWork = Promise.resolve();
+
+function releasePreview() {
+  previewRequest?.abort();
+  if (viewedPage?.previewUrl) {
+    URL.revokeObjectURL(viewedPage.previewUrl);
+    viewedPage.previewUrl = "";
+  }
+  viewedPage = null;
+  pagePreviewImg.removeAttribute("src");
+  showNumbers();
+}
+
+function displayPreview(item, page) {
+  if (viewedPage === page && page.previewUrl) return;
+  releasePreview();
+  viewedPage = page;
+  const attach = blob => {
+    page.previewUrl = URL.createObjectURL(blob);
+    pagePreviewImg.src = page.previewUrl;
+    showNumbers(page);
+  };
+  if (page.preview) {
+    attach(page.preview);
+    page.preview = null;
+    return;
+  }
+  if (!item.file || page.error) return;
+  previewRequest = new AbortController();
+  const { signal } = previewRequest;
+  // Only one bounded on-demand rendering. Never run OCR when paging through results.
+  previewWork = previewWork.then(async () => {
+    if (signal.aborted) return;
+    let handle;
+    try {
+      handle = await PDFSlicer.openDocument(item.file, signal);
+      if (signal.aborted) return;
+      const result = await PDFSlicer.renderPageToImage(handle, page.pageNum, {
+        previewOnly: true, pixels: item.settings?.preview || 480000,
+        scale: (page.requestedDpi || 220) / 72, signal
+      });
+      if (!signal.aborted) attach(result.preview);
+    } catch {
+      if (!signal.aborted) pageStats.textContent = "पूर्वदृश्य उपलब्ध नाही. मूळ फाइल तपासा.";
+    } finally {
+      await PDFSlicer.closeDocument(handle);
+    }
+  });
+}
+
 function updateInspector() {
+  state.currentSuggestions = [];
+  auditList.replaceChildren();
+  auditDrawer.style.display = "none";
+  showDpi();
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (!item) {
     activeFileName.textContent = "Live Page Inspector";
     pageIndicator.textContent = "पेज 0 / 0";
     pageStats.textContent = "प्रत्येक पान इमेजवरून Editable Word Elements मध्ये रूपांतरित होते.";
-    pagePreviewImg.removeAttribute("src");
+    releasePreview();
     ocrTextEditor.value = "";
     retryPageBtn.style.display = "none";
     auditDrawer.style.display = "none";
@@ -474,6 +745,7 @@ function updateInspector() {
 
   if (total === 0) {
     pageIndicator.textContent = "पेज 0 / 0";
+    releasePreview();
     ocrTextEditor.value = "";
     retryPageBtn.style.display = "none";
     layoutReportBar.style.display = "none";
@@ -484,44 +756,76 @@ function updateInspector() {
   if (state.activePageIndex < 0) state.activePageIndex = 0;
 
   const pageObj = item.pages[state.activePageIndex];
+  showDpi(pageObj);
   pageIndicator.textContent = `पेज ${pageObj.pageNum} / ${item.totalPages}`;
   pageStats.textContent = pageObj.error
-    ? "या पेजवर त्रुटी आली होती — पुन्हा प्रयत्न करा"
+    ? (pageObj.errorMessage || "या पेजवर त्रुटी आली होती") + " • पुन्हा प्रयत्न करा"
     : `Editable Elements तयार • # Heading1, ## Heading2, | Table | फॉरमॅटमध्ये थेट संपादन करता येते`;
 
-  if (pageObj.previewUrl) {
-    pagePreviewImg.src = pageObj.previewUrl;
-  } else {
-    pagePreviewImg.removeAttribute("src");
-  }
-
+  displayPreview(item, pageObj);
   ocrTextEditor.value = pageObj.text;
   retryPageBtn.style.display = item.file ? "inline-block" : "none";
   renderLayoutReport(pageObj);
 }
+
+document.getElementById("showRaw").addEventListener("click", () => {
+  const item = state.queue.find(q => q.id === state.activeItemId);
+  const page = item?.pages[state.activePageIndex];
+  if (!page) return;
+  const first = page.review?.firstText;
+  alert(first !== undefined
+    ? `प्रतिमेचे पहिले वाचन\n${first}\n\nप्रक्रियेनंतरचे OCR\n${page.rawText}`
+    : page.rawText || "मूळ OCR मजकूर उपलब्ध नाही.");
+});
 
 retryPageBtn.addEventListener("click", async () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (!item || !item.file || !item.pages[state.activePageIndex]) return;
 
   const pageObj = item.pages[state.activePageIndex];
+  if (state.isProcessing || state.isPaused) return alert("प्रक्रिया पूर्ण होऊ द्या.");
+  const previousText = pageObj.text;
+  const index = state.activePageIndex;
+  if (state.queue.some(q => q.retrying)) return;
+  clearTimeout(state.idleTimer);
+  item.controller = new AbortController();
+  item.retrying = true;
   retryPageBtn.disabled = true;
   try {
     if (!item.docHandle) {
-      item.docHandle = await window.PDFSlicer.openDocument(item.file);
+      item.docHandle = await window.PDFSlicer.openDocument(item.file, item.controller.signal);
     }
-    const scale = parseFloat(dpiSelect.value) || 2.6;
+    const scale = selectedScale();
     const fresh = await processSinglePage(item, pageObj.pageNum, scale);
-    if (fresh) {
-      item.pages[state.activePageIndex] = fresh;
-      saveSession();
+    if (fresh && !item.controller.signal.aborted) {
+      if (fresh.error && !pageObj.error && pageObj.text.trim()) {
+        return alert("नवीन मांडणी अपूर्ण आहे. जुने वाचन कायम ठेवले आहे.");
+      }
+      if (pageObj.text !== previousText) return alert("स्कॅनदरम्यान मजकूर बदलला. संपादने जतन केली आहेत.");
+      if (previousText.trim() && pageObj.pageModel && !fresh.text.trim()) {
+        return alert("नवीन मजकूर आढळला नाही. जुना मजकूर कायम ठेवला आहे.");
+      }
+      if (pageObj.pageModel && previousText !== fresh.text &&
+          !confirm("नवीन स्कॅनचा मजकूर वेगळा आहे. जुना मजकूर बदलावा?")) return;
+      item.figureBytes = (item.figureBytes || 0) - (pageObj.figureBytes || 0) + fresh.figureBytes;
+      item.pages[index] = fresh;
+      refreshStatus(item);
+      renderQueue();
       updateInspector();
-      globalStatus.textContent = `पेज ${pageObj.pageNum} पुन्हा स्कॅन झाले ✓`;
+      globalStatus.textContent = fresh.error ? "पुनर्रचना अपूर्ण आहे." :
+        `पेज ${pageObj.pageNum} पुन्हा स्कॅन झाले ✓`;
     }
   } catch (err) {
-    alert(`पुन्हा स्कॅन करताना त्रुटी: ${err.message}`);
+    if (!item.controller.signal.aborted) alert(`पुन्हा स्कॅन करताना त्रुटी: ${err.message}`);
   } finally {
+    await window.PDFSlicer.closeDocument(item.docHandle);
+    item.docHandle = null;
+    await LocalOCREngine.release();
+    item.controller = null;
+    item.retrying = false;
+    saveSession();
     retryPageBtn.disabled = false;
+    if (state.queue.some(q => q.status === "queued")) processQueue();
   }
 });
 
@@ -529,7 +833,10 @@ ocrTextEditor.addEventListener("input", () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
   if (item && item.pages[state.activePageIndex]) {
     const pageObj = item.pages[state.activePageIndex];
+    auditDrawer.style.display = "none";
     pageObj.text = ocrTextEditor.value;
+    refreshStatus(item);
+    renderQueue();
     pageObj.userEdited = true;
     saveSession();
   }
@@ -557,12 +864,8 @@ document.getElementById("pauseResumeBtn").addEventListener("click", async (e) =>
   e.target.textContent = state.isPaused ? "▶ Resume" : "⏸ Pause";
 
   if (state.isPaused) {
-    state.abortRequested = true;
-    globalStatus.textContent = "प्रोसेसिंग तात्काळ थांबवले (Paused)";
-    await window.LocalOCREngine.terminate();
-    state.isProcessing = false;
+    globalStatus.textContent = "चालू पान पूर्ण झाल्यावर थांबेल…";
   } else {
-    state.abortRequested = false;
     processQueue();
   }
 });
@@ -572,15 +875,19 @@ document.getElementById("runAuditBtn").addEventListener("click", () => {
   if (!item || !item.pages[state.activePageIndex]) return;
 
   const pageObj = item.pages[state.activePageIndex];
-  const { normalizedText, suggestions } = window.MarathiAudit.analyze(pageObj.text);
-
-  if (normalizedText !== pageObj.text) {
-    pageObj.text = normalizedText;
-    pageObj.userEdited = true;
-    ocrTextEditor.value = normalizedText;
-    saveSession();
+  const { suggestions } = window.MarathiAudit.analyze(pageObj.text);
+  for (const choice of pageObj.review?.choices || []) {
+    // Never guess which repeated occurrence to change or replace existing edits.
+    if (choice.page && pageObj.userEdited) continue;
+    const original = choice.page ? pageObj.text : choice.original;
+    const index = pageObj.text.indexOf(original);
+    if (index < 0 || index !== pageObj.text.lastIndexOf(original)) continue;
+    const end = index + original.length;
+    if (!choice.page && ((index && !/\s/.test(pageObj.text[index - 1])) ||
+        (end < pageObj.text.length && !/\s/.test(pageObj.text[end])))) continue;
+    if (choice.page) suggestions.unshift({ ...choice, original, index });
+    else suggestions.push({ ...choice, original, index });
   }
-
   state.currentSuggestions = suggestions;
   renderAuditSuggestions();
 });
@@ -592,7 +899,7 @@ function renderAuditSuggestions() {
   if (state.currentSuggestions.length === 0) {
     const okMsg = document.createElement("p");
     okMsg.style.cssText = "font-size:0.8rem; color:var(--accent-teal);";
-    okMsg.textContent = "या पानावर कोणतीही संशयास्पद देवनागरी त्रुटी आढळली नाही ✓";
+    okMsg.textContent = "सध्या लागू करता येणाऱ्या सूचना नाहीत. मूळ पानाशी तुलना करा.";
     auditList.appendChild(okMsg);
     return;
   }
@@ -603,6 +910,8 @@ function renderAuditSuggestions() {
       "display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; background:rgba(255,255,255,0.05); border-radius:12px; margin-top:6px; font-size:0.82rem;";
 
     const info = document.createElement("span");
+    info.style.whiteSpace = "pre-wrap";
+    info.style.overflowWrap = "anywhere";
     info.textContent = `"${sug.original}" → "${sug.proposed}" (${sug.reason})`;
 
     const actions = document.createElement("div");
@@ -617,12 +926,16 @@ function renderAuditSuggestions() {
       const item = state.queue.find((q) => q.id === state.activeItemId);
       if (!item || !item.pages[state.activePageIndex]) return;
       const pageObj = item.pages[state.activePageIndex];
+      if (sug.page) {
+        if (!confirm("संपूर्ण पानाचे वाचन बदलून साधे परिच्छेद वापरायचे? मूळ OCR स्वतंत्र राहील.")) return;
+        pageObj.pageModel.literal = true;
+      }
       const updated = window.MarathiAudit.applySuggestion(pageObj.text, sug);
       pageObj.text = updated;
       pageObj.userEdited = true;
       ocrTextEditor.value = updated;
       saveSession();
-      state.currentSuggestions.splice(idx, 1);
+      state.currentSuggestions = window.MarathiAudit.analyze(updated).suggestions;
       renderAuditSuggestions();
     });
 
@@ -680,8 +993,8 @@ document.getElementById("downloadReportBtn").addEventListener("click", () => {
 // Download Fully Editable Native Word .DOCX
 document.getElementById("downloadDocxBtn").addEventListener("click", async () => {
   const item = state.queue.find((q) => q.id === state.activeItemId);
-  if (!item || item.pages.length === 0) {
-    alert("डाउनलोड करण्यासाठी किमान १ पेज OCR पूर्ण होऊ द्या.");
+  if (!canExport(item)) {
+    alert("सर्व पाने पूर्ण होणे आवश्यक आहे. त्रुटी असल्यास पुन्हा स्कॅन करा. न वाचलेला मजकूर तपासून भरा.");
     return;
   }
 
@@ -694,22 +1007,20 @@ document.getElementById("downloadDocxBtn").addEventListener("click", async () =>
 
     // Build structured page models (syncing any manual user edits cleanly)
     const structuredPages = item.pages.map((p) => {
-      if (p.pageModel && !p.userEdited) {
-        return p.pageModel;
-      }
-      const baseModel = p.pageModel || {
-        pageWidthTwips: 11906,
-        pageHeightTwips: 16838,
-        margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 },
-        elements: []
-      };
-      return {
-        ...baseModel,
-        elements: window.LayoutAnalyzer.syncUserEditsToElements(p.text, baseModel.elements)
-      };
+      if (!p.userEdited) return p.pageModel;
+      const base = p.pageModel;
+      const elements = base.literal
+        ? [...LayoutAnalyzer.literalParagraphs(p.text), ...base.elements.filter(e => e.type === "image")]
+        : LayoutAnalyzer.syncUserEditsToElements(p.text, base.elements);
+      return { ...base, elements };
     });
 
+    const snapshot = item.pages.map(p => [p, p.text]);
     const blob = await window.DocxBuilder.buildDocxBlob(structuredPages);
+    if (snapshot.some(([page, text], i) => item.pages[i] !== page || page.text !== text)) {
+      throw new Error("निर्यातीदरम्यान मजकूर बदलला. पुन्हा डाउनलोड करा.");
+    }
+    if (!state.queue.includes(item) || !canExport(item)) return;
 
     const baseName = item.name.replace(/\.[^/.]+$/, "");
     objectUrl = URL.createObjectURL(blob);
@@ -731,5 +1042,3 @@ document.getElementById("downloadDocxBtn").addEventListener("click", async () =>
     }
   }
 });
-
-restoreSavedSession();

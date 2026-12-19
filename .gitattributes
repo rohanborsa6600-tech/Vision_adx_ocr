@@ -1,0 +1,9 @@
+vendor/** -text
+vendor/**/*.js -diff
+vendor/**/*.mjs -diff
+vendor/**/*.gz -diff
+vendor/**/*.woff2 -diff
+vendor/README.md text
+vendor/npm-integrity.txt text
+vendor/SHA256SUMS text
+vendor/**/LICENSE* -whitespace

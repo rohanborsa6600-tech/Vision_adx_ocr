@@ -11,6 +11,16 @@
  */
 
 window.LayoutAnalyzer = {
+  sourceText(ocr) {
+    if (ocr.text?.trim()) return ocr.text;
+    for (const entries of [ocr.blocks, ocr.paragraphs, ocr.lines, ocr.words]) {
+      const text = (entries || []).map(entry => entry?.text).filter(Boolean)
+        .join(entries === ocr.words ? " " : "\n");
+      if (text.trim()) return text;
+    }
+    return ocr.text || "";
+  },
+
   /**
    * Builds a structured editable page model from OCR output + rendered page metadata
    */
@@ -21,30 +31,52 @@ window.LayoutAnalyzer = {
     const pageHeightPt = pageMeta.pageHeightPt || 841.89;
     const pxPerPt = widthPx / pageWidthPt;
 
-    const rawLines = (ocrResult.lines || []).filter(
-      (ln) => ln && ln.text && ln.text.trim().length > 0 && ln.bbox
-    );
+    const lines = (ocrResult.lines || []).filter(line => line?.text?.trim());
+    const rawText = this.sourceText(ocrResult);
+    const confidence = rawText.trim() && Number.isFinite(ocrResult.confidence)
+      ? ocrResult.confidence : null;
+    const hasBox = entry => {
+      const box = entry?.bbox;
+      return box && [box.x0, box.x1, box.y0, box.y1].every(Number.isFinite) &&
+        box.x1 > box.x0 && box.y1 > box.y0;
+    };
+    const figures = extractedFigures.map(fig => {
+      const inches = Math.min(5.8, Math.max(0.8, fig.widthPx / pxPerPt / 72));
+      return {
+        type: "image", y0: fig.bbox.y0, y1: fig.bbox.y1, dataUrl: fig.dataUrl, blob: fig.blob,
+        widthEmu: Math.round(inches * 914400),
+        heightEmu: Math.round(inches * fig.heightPx / Math.max(1, fig.widthPx) * 914400),
+        align: "center"
+      };
+    });
 
-    if (rawLines.length === 0 && extractedFigures.length === 0) {
+    // Never interpret raw OCR as markup, even when a line starts with # or |.
+    const fallback = () => {
+      const paragraphs = this.literalParagraphs(rawText);
+      const warning = rawText.trim()
+        ? "मांडणी अपूर्ण आहे. मूळ OCR मजकूर जतन केला आहे."
+        : pageMeta.isBlank ? "पूर्ण पांढरे पान." : "मजकूर सापडला नाही. मूळ पान तपासा व पुन्हा प्रयत्न करा.";
       return {
         pageWidthTwips: Math.round(pageWidthPt * 20),
         pageHeightTwips: Math.round(pageHeightPt * 20),
         margins: { top: 1134, right: 1134, bottom: 1134, left: 1134 },
-        elements: [],
-        plainText: "",
+        elements: [...paragraphs, ...figures],
+        plainText: rawText,
+        literal: true,
         report: {
-          headings: 0,
-          paragraphs: 0,
-          tables: 0,
-          figures: 0,
-          wordCount: 0,
-          avgConfidence: 100,
-          bodyFontPt: 12,
+          headings: 0, paragraphs: paragraphs.length, tables: 0, figures: figures.length,
+          wordCount: (rawText.match(/\S+/g) || []).length,
+          avgConfidence: confidence, bodyFontPt: 12,
           marginsInches: { top: 0.79, right: 0.79, bottom: 0.79, left: 0.79 },
-          warnings: ["रिकामे पान (मजकूर आढळला नाही)."]
+          warnings: [warning]
         }
       };
-    }
+    };
+    if (!lines.length || !lines.every(hasBox)) return fallback();
+    const rawLines = lines.map(line => {
+      const words = (line.words || []).filter(word => word?.text?.trim());
+      return { ...line, words: words.every(hasBox) ? words : [] };
+    });
 
     // 1. Estimate page content bounding box & margins
     let minX = widthPx, maxX = 0, minY = heightPx, maxY = 0;
@@ -149,7 +181,9 @@ window.LayoutAnalyzer = {
       allWords.sort((a, b) => a.bbox.x0 - b.bbox.x0);
 
       const cells = [];
-      const colGapThreshold = Math.max(medianLineHeightPx * 2.2, contentWidthPx * 0.06);
+      const colGapThreshold = ocrResult.review?.kind === "table"
+        ? Math.max(medianLineHeightPx * 1.25, contentWidthPx * 0.035)
+        : Math.max(medianLineHeightPx * 2.2, contentWidthPx * 0.06);
 
       allWords.forEach((w) => {
         const lastCell = cells[cells.length - 1];
@@ -198,13 +232,23 @@ window.LayoutAnalyzer = {
           i++;
         }
 
-        // Normalize cells to maxCols
+        // Align to the most complete row. A missing middle value must not move
+        // the following cells to the left. Match monotonically, without dropping text.
+        const anchors = tableRows.find(row => row.cells.length === maxCols).cells;
         const gridRows = tableRows.map((tr) => {
+          const aligned = new Array(maxCols);
+          let next = 0;
+          tr.cells.forEach((cell, index) => {
+            const limit = maxCols - (tr.cells.length - index);
+            while (next < limit && Math.abs(anchors[next + 1].x0 - cell.x0) <
+              Math.abs(anchors[next].x0 - cell.x0)) next++;
+            aligned[next++] = cell;
+          });
           const rowArr = [];
           for (let c = 0; c < maxCols; c++) {
-            const cell = tr.cells[c];
+            const cell = aligned[c];
             const txt = cell
-              ? window.MarathiAudit.normalizeSafe(cell.words.map((w) => w.text).join(" "))
+              ? cell.words.map((w) => w.text).join(" ")
               : "";
             rowArr.push({
               text: txt,
@@ -229,9 +273,7 @@ window.LayoutAnalyzer = {
       // Single-column text row -> merge into heading or paragraph
       const row = rowCells[i];
       const lineObj = row.rawLines[0];
-      const lineText = window.MarathiAudit.normalizeSafe(
-        row.cells.map((c) => c.words.map((w) => w.text).join(" ")).join("  ")
-      );
+      const lineText = row.cells.map((c) => c.words.map((w) => w.text).join(" ")).join("  ");
 
       const x0 = row.cells[0] ? row.cells[0].x0 : minX;
       const x1 = row.cells[row.cells.length - 1] ? row.cells[row.cells.length - 1].x1 : maxX;
@@ -267,7 +309,7 @@ window.LayoutAnalyzer = {
       const runs = [];
       row.cells.forEach((cell, cIdx) => {
         cell.words.forEach((w, wIdx) => {
-          const t = window.MarathiAudit.normalizeSafe(w.text);
+          const t = w.text;
           if (!t) return;
           const prefix = wIdx === 0 && cIdx === 0 ? "" : " ";
           const bold = isHeadingBold || Boolean(w.is_bold);
@@ -347,21 +389,15 @@ window.LayoutAnalyzer = {
     }
 
     // 6. Merge extracted figures into reading order by Y coordinate
-    extractedFigures.forEach((fig) => {
-      const figWidthInches = Math.min(5.8, Math.max(0.8, (fig.widthPx / pxPerPt) / 72));
-      const figHeightInches = figWidthInches * (fig.heightPx / Math.max(1, fig.widthPx));
-      elements.push({
-        type: "image",
-        y0: fig.bbox.y0,
-        y1: fig.bbox.y1,
-        dataUrl: fig.dataUrl,
-        widthEmu: Math.round(figWidthInches * 914400),
-        heightEmu: Math.round(figHeightInches * 914400),
-        align: "center"
-      });
-    });
-
+    elements.push(...figures);
     elements.sort((a, b) => a.y0 - b.y0);
+    // Check reading order and content independently of the editor's markup.
+    const reconstructed = elements.filter(el => el.type !== "image").map(el =>
+      el.type === "table" ? el.rows.flat().map(cell => cell.text).join(" ") :
+        el.runs.map(run => run.text).join("")
+    ).join(" ");
+    const tokens = text => text.trim().replace(/\s+/g, " ");
+    if (tokens(reconstructed) !== tokens(rawText)) return fallback();
 
     // Build editable plain text representation for Live Editor
     const plainLines = elements.map((el) => {
@@ -406,7 +442,7 @@ window.LayoutAnalyzer = {
         tables: tableCount,
         figures: extractedFigures.length,
         wordCount: totalWords,
-        avgConfidence: ocrResult.confidence || 0,
+        avgConfidence: confidence,
         bodyFontPt,
         marginsInches: {
           top: Number((topMarginTwips / 1440).toFixed(2)),
@@ -419,10 +455,16 @@ window.LayoutAnalyzer = {
     };
   },
 
-  /**
-   * Re-parses manual user edits from the textarea back into structured elements
-   * so edits made in the Live Inspector are 100% preserved in the final DOCX!
-   */
+  literalParagraphs(text) {
+    if (!text) return [];
+    // Each raw newline is already an explicit paragraph, including blank lines.
+    // Extra 6 pt gaps can push the final page break onto a blank sheet in Writer.
+    return text.split(/\r\n?|\n/).map(line => ({
+      type: "paragraph", style: "Normal", align: "left", fontPt: 12, spaceAfterTwips: 40,
+      runs: [{ text: line, bold: false, italic: false }]
+    }));
+  },
+
   syncUserEditsToElements(editedText, originalElements) {
     const blocks = (editedText || "").split(/\n{2,}/);
     const preservedImages = (originalElements || []).filter((e) => e.type === "image");

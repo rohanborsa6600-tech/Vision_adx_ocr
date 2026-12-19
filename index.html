@@ -1,19 +1,17 @@
 <!DOCTYPE html>
-<html lang="mr">
+<html lang="mr" translate="no">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VISION ADX • Option A Editable Marathi DOCX OCR Studio</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/liquid-glass.css" />
 
-  <!-- PDF.js (Temporary Visual Image Rendering Only) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <!-- Tesseract.js v5 (Structured Word/Line/Block Marathi OCR) -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="vendor/ocr/tesseract.min.js" integrity="sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F"></script>
   <!-- JSZip (Native OpenXML .docx Generator) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="vendor/zip/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"></script>
 </head>
 <body>
   <div class="ambient-backdrop"></div>
@@ -49,9 +47,55 @@
       </div>
 
       <div class="option-toggles">
+        <label>प्रक्रिया
+          <select class="mini-btn" id="performanceMode">
+            <option value="low">Low Memory</option>
+            <option value="balanced">Balanced</option>
+            <option value="high">High Performance</option>
+          </select>
+        </label>
+        <label>एका तुकड्यातील पाने
+          <select class="mini-btn" id="batchSize">
+            <option>1</option><option>5</option><option>10</option><option>25</option>
+          </select>
+        </label>
+        <small>पुढील फाइलपासून लागू. रांगेतील ✕ ने प्रक्रिया रद्द होईल.</small>
+        <details>
+          <summary>मराठी OCR • भाषा व मांडणी</summary>
+          <label><input type="checkbox" id="hinOCR"> हिंदी</label>
+          <label><input type="checkbox" id="engOCR"> English</label>
+          <label>मॉडेल
+            <select id="ocrModel" class="mini-btn">
+              <option value="standard">मराठी • सामान्य</option>
+              <option value="fast">Fast</option>
+              <option value="best">Best (जास्त मेमरी)</option>
+            </select>
+          </label>
+          <label>मांडणी
+            <select id="ocrKind" class="mini-btn">
+              <option value="auto">स्वयंचलित</option>
+              <option value="paragraph">परिच्छेद</option>
+              <option value="columns">स्तंभ</option>
+              <option value="table">तक्ता</option>
+              <option value="character">अक्षर</option>
+              <option value="word">शब्द</option>
+              <option value="line">ओळ</option>
+              <option value="sparse">विरळ मजकूर</option>
+            </select>
+          </label>
+        </details>
+        <label>
+          <input type="checkbox" id="persistSession" autocomplete="off" />
+          या ब्राउझरमध्ये फाइलची नावे व मजकूर कायम जतन करा (कूटबद्ध नाही)
+        </label>
+        <button type="button" class="mini-btn" id="clearSession">जतन केलेले सत्र मिटवा</button>
+        <label>
+          <input type="checkbox" id="selectReading" checked />
+          अक्षरतक्ता व तिरपे पान यांसाठी OCR वाचन आपोआप निवडा (पहिले वाचनही जतन होईल)
+        </label>
         <label>
           <input type="checkbox" id="binarizeToggle" />
-          Otsu Contrast Boost (स्पष्ट देवनागरी OCR साठी)
+          Otsu पर्यायी वाचन
         </label>
         <label>
           <input type="checkbox" id="extractFiguresToggle" checked />
@@ -94,11 +138,23 @@
         <div class="report-warnings" id="reportWarnings"></div>
       </div>
 
+      <div id="numberReview" hidden style="min-width:0;overflow:hidden">
+        <button class="mini-btn" id="toggleNumbers" type="button" aria-expanded="false" aria-controls="numberBody">अंक, टक्केवारी, तारखा, रक्कम व जोडाक्षरे तपासा</button>
+        <div id="numberBody" hidden>
+          <label>पहिल्या OCR वाचनातील ओळ
+            <select id="numberRows" class="mini-btn" style="max-width:100%"></select>
+          </label>
+          <div style="overflow:auto"><canvas id="numberCrop" aria-label="मूळ ओळीचे मोठे चित्र"></canvas></div>
+          <small>संपादनापूर्वीचे OCR • मूळ चित्राशी तुलना करा</small>
+          <div id="numberText" style="max-height:12rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div>
+        </div>
+      </div>
+
       <!-- Non-Destructive Marathi Audit Suggestions Drawer -->
       <div id="auditDrawer" style="display:none; background:rgba(0,0,0,0.32); border:1px solid rgba(45,212,191,0.28); border-radius:16px; padding:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
           <strong style="font-size:0.82rem; color:var(--accent-teal);">देवनागरी ऑडिट सूचना (निवडून स्वीकारा)</strong>
-          <button type="button" class="mini-btn" onclick="document.getElementById('auditDrawer').style.display='none'">बंद करा</button>
+          <button type="button" class="mini-btn" id="closeAudit">बंद करा</button>
         </div>
         <div id="auditList"></div>
       </div>
@@ -115,9 +171,10 @@
         <div class="editor-box">
           <div class="box-label">
             <span>Editable Marathi Unicode Elements</span>
-            <span id="auditBadge" style="color:var(--accent-teal);">Word & Apple Pages Ready</span>
+            <button type="button" class="mini-btn" id="showRaw">मूळ OCR पहा</button>
+            <span id="auditBadge" style="color:var(--accent-teal);">Editable Unicode DOCX</span>
           </div>
-          <textarea id="ocrTextEditor" placeholder="OCR सुरू झाल्यावर इथे Headings (#), Tables (| |) व परिच्छेद संपादनयोग्य स्वरूपात दिसतील..."></textarea>
+          <textarea id="ocrTextEditor" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" translate="no" placeholder="OCR सुरू झाल्यावर इथे Headings (#), Tables (| |) व परिच्छेद संपादनयोग्य स्वरूपात दिसतील..."></textarea>
         </div>
       </div>
     </section>
@@ -137,9 +194,11 @@
   <script src="./js/shree-dev-adapter.js"></script>
   <script src="./js/marathi-audit.js"></script>
   <script src="./js/pdf-slicer.js"></script>
+  <script src="./js/ocr-vision.js"></script>
   <script src="./js/ocr-local.js"></script>
   <script src="./js/layout-analyzer.js"></script>
   <script src="./js/docx-builder.js"></script>
+  <script src="./js/performance.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

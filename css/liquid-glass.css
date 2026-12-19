@@ -421,3 +421,54 @@ body {
   letter-spacing: 0.8px;
   font-weight: 700;
 }
+
+@font-face {
+  font-family: "Noto Sans Devanagari";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../vendor/font/font-noto-sans-devanagari-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Noto Sans Devanagari";
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0900-097F, U+1CD0-1CFF, U+20B9, U+A8E0-A8FF;
+  src: url("../vendor/font/font-noto-sans-devanagari-devanagari-wght-normal.woff2") format("woff2");
+}
+
+/* Keep the inspector and controls within a narrow touch viewport. */
+.glass-panel, .preview-box, .editor-box, .queue-item, .box-label { min-width: 0; }
+#activeFileName, .status-badge, .queue-item button { overflow-wrap: anywhere; }
+#numberReview { flex-shrink: 0; }
+@media (max-width: 768px) {
+  .floating-topbar, .box-label, .inspector-header, .option-toggles label, .page-nav { flex-wrap: wrap; }
+  .option-toggles select, .mini-btn, .status-badge { max-width: 100%; }
+  .queue-item { flex-shrink: 0; }
+  #ocrTextEditor { font-size: 16px; }
+}
+
+@media (max-width: 1100px) {
+  .bottom-dock {
+    width: max-content;
+    max-width: calc(100% - 20px);
+    border-radius: 28px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .workspace { margin-bottom: calc(145px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 600px) {
+  .floating-topbar { position: static; border-radius: 28px; }
+  .bottom-dock {
+    width: calc(100% - 20px);
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+  }
+  .dock-btn { min-height: 44px; scroll-snap-align: center; }
+  .workspace { margin-bottom: calc(95px + env(safe-area-inset-bottom)); }
+  .made-by-tag { white-space: nowrap; }
+  .option-toggles label { flex-wrap: nowrap; }
+  .dpi-switcher { flex-wrap: wrap; max-width: 100%; }
+  .dpi-switcher select { max-width: 100%; }
+}

@@ -7,10 +7,8 @@
  * - Extracts distinct non-text graphic/figure crops (2% - 55% page area) so embedded diagrams stay editable inline images
  */
 
-if (window.pdfjsLib) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-}
+// Keep the API and module worker on the same pinned, patched release.
+const PDF_BUILD = new URL("../vendor/pdf/", document.currentScript.src).href;
 
 window.PDFSlicer = {
   MAX_FILE_BYTES: 100 * 1024 * 1024,
@@ -35,17 +33,44 @@ window.PDFSlicer = {
     return { isPdf, isImg };
   },
 
-  async openDocument(file) {
+  async openDocument(file, signal) {
     const { isPdf } = this.validateFile(file);
     if (isPdf) {
+      const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      if (String.fromCharCode(...header) !== "%PDF-") {
+        throw new Error("वैध PDF शीर्षक आढळले नाही.");
+      }
+      const pdfjsLib = await import(PDF_BUILD + "pdf.min.mjs");
+      pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_BUILD + "pdf.worker.min.mjs";
       const arrayBuffer = await file.arrayBuffer();
       const loadingTask = pdfjsLib.getDocument({
         data: arrayBuffer,
+        isEvalSupported: false,
+        enableXfa: false,
+        stopAtErrors: true,
+        useWorkerFetch: false,
+        canvasMaxAreaInBytes: 32000000,
         disableFontFace: false,
         useSystemFonts: true
       });
-      const pdfDoc = await loadingTask.promise;
-      return { type: "pdf", pdfDoc, numPages: pdfDoc.numPages };
+      const cancel = () => loadingTask.destroy().catch(() => {});
+      signal?.addEventListener("abort", cancel, {once:true});
+      try {
+        if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+        const pdfDoc = await loadingTask.promise;
+        if (!Number.isSafeInteger(pdfDoc.numPages) || pdfDoc.numPages < 1) throw Error("अवैध पृष्ठसंख्या.");
+        return { type: "pdf", pdfDoc, numPages: pdfDoc.numPages };
+      } catch (error) {
+        await loadingTask.destroy().catch(() => {});
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+      }
+    }
+    // Untrusted SVG must never load as active content or reference remote files.
+    const prefix = await file.slice(0, 1024).text();
+    if (file.type === "image/svg+xml" || /<svg[\s>]/i.test(prefix)) {
+      throw Error("SVG ऐवजी स्थिर प्रतिमा वापरा.");
     }
     return { type: "image", file, numPages: 1 };
   },
@@ -60,12 +85,13 @@ window.PDFSlicer = {
   },
 
   async renderPageToImage(docHandle, pageNum, options = {}) {
-    let scale = options.scale || 2.6;
-    const applyBinarize = options.binarize !== false;
+    let scale = options.scale ?? 260 / 72;
+    const limit = Math.min(options.pixels || this.MAX_CANVAS_PIXELS, this.MAX_CANVAS_PIXELS);
+    const applyBinarize = options.binarize === true;
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    let pdfPage = null;
+    let pdfPage = null, keepCanvas = false;
 
     try {
       let pageWidthPt = 595.28; // A4 default in points
@@ -79,24 +105,44 @@ window.PDFSlicer = {
 
         let viewport = pdfPage.getViewport({ scale });
         const pixels = viewport.width * viewport.height;
-        if (pixels > this.MAX_CANVAS_PIXELS) {
-          const ratio = Math.sqrt(this.MAX_CANVAS_PIXELS / pixels);
+        if (!Number.isFinite(pixels) || pixels <= 0 || scale <= 0) {
+          throw new Error("PDF पानाचा आकार अवैध आहे.");
+        }
+        if (pixels > limit) {
+          const ratio = Math.sqrt(limit / pixels);
           scale = scale * ratio;
           viewport = pdfPage.getViewport({ scale });
         }
 
+        // An extreme aspect ratio can exceed browser canvas limits even under 14 MP.
+        if (Math.max(viewport.width, viewport.height) > 32767 ||
+            Math.min(viewport.width, viewport.height) < 1) {
+          throw new Error("PDF पानाचे परिमाण समर्थित नाहीत.");
+        }
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
 
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+        const task = pdfPage.render({ canvasContext: ctx, viewport });
+        const cancel = () => task.cancel();
+        options.signal?.addEventListener("abort", cancel, { once: true });
+        try {
+          if (options.signal?.aborted) cancel();
+          await task.promise;
+        } finally {
+          options.signal?.removeEventListener("abort", cancel);
+        }
       } else {
         const img = await this._loadImageFile(docHandle.file);
+        if (!img.width || !img.height || Math.max(img.width, img.height) > 32767) {
+          img.removeAttribute("src");
+          throw Error("प्रतिमेचे परिमाण समर्थित नाहीत.");
+        }
         let boost = img.width < 1400 ? 1.8 : 1.0;
-        if (img.width * boost * img.height * boost > this.MAX_CANVAS_PIXELS) {
-          boost = Math.sqrt(this.MAX_CANVAS_PIXELS / (img.width * img.height));
+        if (img.width * boost * img.height * boost > limit) {
+          boost = Math.sqrt(limit / (img.width * img.height));
         }
         canvas.width = Math.max(1, Math.floor(img.width * boost));
         canvas.height = Math.max(1, Math.floor(img.height * boost));
@@ -106,28 +152,30 @@ window.PDFSlicer = {
 
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        try {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        } finally {
+          img.removeAttribute("src");
+        }
       }
 
       const widthPx = canvas.width;
       const heightPx = canvas.height;
-      const previewDataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      if (options.previewOnly) return { preview: await this.encode(canvas, "image/jpeg") };
       const isBlank = this._detectBlankPage(ctx, widthPx, heightPx);
-
-      if (applyBinarize && !isBlank) {
-        this._preprocessForDevanagari(ctx, widthPx, heightPx);
-      }
-
-      const ocrDataUrl = canvas.toDataURL("image/png");
-
+      if (applyBinarize && !isBlank) this._preprocessForDevanagari(ctx, widthPx, heightPx);
+      const ocrBlob = isBlank ? null : await this.encode(canvas);
+      // Transfer ownership to processSinglePage. No JPEG roundtrip for analysis/cropping.
+      keepCanvas = options.keepCanvas === true;
       return {
-        previewDataUrl,
-        ocrDataUrl,
+        canvas: keepCanvas ? canvas : null,
+        ocrBlob,
         isBlank,
         widthPx,
         heightPx,
         pageWidthPt,
         pageHeightPt,
+        effectiveDpi: docHandle.type === "pdf" ? Math.round(scale * 72) : null,
         effectiveScale: Number(scale.toFixed(3))
       };
     } finally {
@@ -136,34 +184,41 @@ window.PDFSlicer = {
           pdfPage.cleanup();
         } catch (_) {}
       }
-      canvas.width = 0;
-      canvas.height = 0;
+      if (!keepCanvas) canvas.width = canvas.height = 0;
     }
   },
 
-  /**
-   * Crops distinct non-text figure regions from the temporary visual reference image.
-   * Rejects full-page regions (>55% area) so a scanned page is NEVER embedded as a page background.
-   */
-  async extractNonTextFigures(previewDataUrl, widthPx, heightPx, textBboxes) {
-    if (!previewDataUrl || !widthPx || !heightPx) return [];
+  encode(canvas, type = "image/png") {
+    return new Promise((resolve, reject) => canvas.toBlob(blob =>
+      blob ? resolve(blob) : reject(new Error("प्रतिमा तयार करता आली नाही.")), type, 0.85));
+  },
 
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
-      el.src = previewDataUrl;
-    });
+  async preview(canvas, budget) {
+    const ratio = Math.min(1, Math.sqrt(budget / (canvas.width * canvas.height)));
+    if (ratio === 1) return this.encode(canvas, "image/jpeg");
+    const small = document.createElement("canvas");
+    try {
+      small.width = Math.max(1, Math.floor(canvas.width * ratio));
+      small.height = Math.max(1, Math.floor(canvas.height * ratio));
+      small.getContext("2d").drawImage(canvas, 0, 0, small.width, small.height);
+      return await this.encode(small, "image/jpeg");
+    } finally {
+      small.width = small.height = 0;
+    }
+  },
 
+  async extractNonTextFigures(img, widthPx, heightPx, textBboxes) {
+    if (!img || !widthPx || !heightPx) return [];
     // Downsample grid (e.g., 80x110 cells) to find cohesive non-text dark/colored figure blocks
     const gridW = 64;
-    const gridH = Math.max(32, Math.round((heightPx / widthPx) * gridW));
+    const gridH = Math.min(512, Math.max(32, Math.round((heightPx / widthPx) * gridW)));
     const smallCanvas = document.createElement("canvas");
     smallCanvas.width = gridW;
     smallCanvas.height = gridH;
     const sCtx = smallCanvas.getContext("2d", { willReadFrequently: true });
     sCtx.drawImage(img, 0, 0, gridW, gridH);
     const data = sCtx.getImageData(0, 0, gridW, gridH).data;
+    smallCanvas.width = smallCanvas.height = 0;
 
     // Mark cells occupied by OCR text boxes
     const textMask = new Uint8Array(gridW * gridH);
@@ -237,31 +292,30 @@ window.PDFSlicer = {
       }
     }
 
-    smallCanvas.width = 0;
-    smallCanvas.height = 0;
 
     // Crop top 3 largest valid figures max per page
     const figures = [];
     const cropCanvas = document.createElement("canvas");
     const cCtx = cropCanvas.getContext("2d");
 
-    for (const r of regions.slice(0, 3)) {
-      const w = Math.max(10, r.x1 - r.x0);
-      const h = Math.max(10, r.y1 - r.y0);
-      cropCanvas.width = w;
-      cropCanvas.height = h;
-      cCtx.drawImage(img, r.x0, r.y0, w, h, 0, 0, w, h);
-      figures.push({
-        type: "image",
-        bbox: r,
-        widthPx: w,
-        heightPx: h,
-        dataUrl: cropCanvas.toDataURL("image/png")
-      });
+    try {
+      for (const r of regions.slice(0, 3)) {
+        const w = Math.max(10, r.x1 - r.x0);
+        const h = Math.max(10, r.y1 - r.y0);
+        cropCanvas.width = w;
+        cropCanvas.height = h;
+        cCtx.drawImage(img, r.x0, r.y0, w, h, 0, 0, w, h);
+        figures.push({
+          type: "image",
+          bbox: r,
+          widthPx: w,
+          heightPx: h,
+          blob: await this.encode(cropCanvas)
+        });
+      }
+    } finally {
+      cropCanvas.width = cropCanvas.height = 0;
     }
-
-    cropCanvas.width = 0;
-    cropCanvas.height = 0;
     return figures;
   },
 
@@ -282,15 +336,13 @@ window.PDFSlicer = {
   },
 
   _detectBlankPage(ctx, width, height) {
-    const imgData = ctx.getImageData(0, 0, width, height).data;
-    let darkPixels = 0;
-    const step = 16;
-    const totalSampled = Math.max(1, Math.floor(imgData.length / step));
-    for (let i = 0; i < imgData.length; i += step) {
-      const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
-      if (lum < 225) darkPixels++;
+    // Scan every pixel, using bounded strips even for a full white page.
+    for (let y = 0; y < height; y += 64) {
+      const rgba = ctx.getImageData(0, y, width, Math.min(64, height - y)).data;
+      const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.byteLength / 4);
+      for (const pixel of pixels) if (pixel !== 0xffffffff) return false;
     }
-    return darkPixels / totalSampled < 0.0004;
+    return true;
   },
 
   _preprocessForDevanagari(ctx, width, height) {
@@ -306,6 +358,8 @@ window.PDFSlicer = {
       hist[lum]++;
     }
 
+    // A single intensity has no foreground/background split.
+    if (hist[gray[0]] === total) return;
     let sum = 0;
     for (let t = 0; t < 256; t++) sum += t * hist[t];
 
@@ -331,10 +385,8 @@ window.PDFSlicer = {
       }
     }
 
-    threshold = Math.max(95, Math.min(230, threshold));
-
     for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-      const val = gray[j] < threshold ? 0 : 255;
+      const val = gray[j] <= threshold ? 0 : 255;
       data[i] = val;
       data[i + 1] = val;
       data[i + 2] = val;
