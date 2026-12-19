@@ -7,7 +7,7 @@
 - GitHub Pages URL तोच; deploy फक्त manual approval ने (workflow_dispatch).
 - Sanskrit ऐच्छिक, on-demand (मोठे model); खरे पुस्तक scan Phase 3 पूर्वी.
 
-## Stack (Phase 1)
+## Stack (Phase 3 पर्यंत)
 - Vanilla ES modules + JSDoc types; zero npm dependencies; Node >= 20 tooling
   (`node --test`, stdlib build/lint scripts). कारण: iPad Safari सुसंगतता,
   कमी dependency धोका, reproducible build, मोफत hosting. TypeScript/Vite
@@ -21,16 +21,35 @@
 index.html            shell (strict CSP)
 src/main.js           shell bootstrap
 src/core/             config, unicode validation, errors
-src/ocr/              engine contract (Phase 3 implementation)
+src/ocr/              preprocess (deskew/Otsu/adaptive/contrast/blank),
+                      engine (self-hosted Tesseract.js worker), result
+                      normalization, CER/WER metrics
 src/docx/             export contract (Phase 6)
-src/ui/               Phase 2
-src/workers/          Phase 3 worker wiring
+src/ui/               viewer (Phase 2) + OCR panel (Phase 3)
+src/workers/          worker wiring नोंद (engine.js मध्ये प्रत्यक्ष)
 vendor/               pinned self-hosted assets + licenses + SHA256SUMS
 tests/unit/           node:test unit tests
 tests/corpus/         preserved benchmark corpus
 tests/validation/     preserved validation fixtures
 tests/legacy/         preserved legacy scripts (reference/rewrite)
 docs/legacy/          preserved Marathi phase reports
-scripts/              lint / build / integrity / fixtures
+scripts/              lint / build / integrity / fixtures / benchmark-ocr
 .github/workflows/    ci.yml (every push), deploy.yml (manual only)
 ```
+
+## OCR pipeline (Phase 3)
+पानागणिक: PDF page ~300 dpi (12 MP cap) किंवा प्रतिमा (लहान असल्यास
+upscale) → grayscale → preprocessing (auto/raw/contrast/Otsu/adaptive/
+deskew; निवड benchmark पुराव्याने, `BENCHMARKS.md`) → self-hosted
+Tesseract.js worker (`vendor/ocr/`, CSP `connect-src 'self' blob:`,
+`cacheMethod: 'none'` — traineddata web storage मध्ये नाही) →
+result normalization (bbox-less मजकूर जपला जातो, रिकामे पान =
+confidence `null`, reading order, कमी-आत्मविश्वास शब्द, Unicode
+तपासणी — मजकूर कधीही गुपचूप बदलला जात नाही).
+भाषा: mar (default) / hin / eng निवडता/एकत्र करता येतात. **संस्कृत:
+`vendor/ocr/san.traineddata.gz` हे self-hosted asset अजून नाही, म्हणून
+संस्कृत OCR उपलब्ध नाही** (UI मध्ये disabled + स्पष्ट नोंद; CDN fallback
+कधीही नाही). ते asset जोडताना SHA-256 `vendor/SHA256SUMS` मध्ये pin
+करून config मध्ये `available: true` करावे लागेल.
+Cancel = worker terminate (Tesseract ला soft-cancel नाही); retry =
+नवीन worker. निकाल फक्त स्मृतीत; web storage मध्ये दस्तऐवज नाही.

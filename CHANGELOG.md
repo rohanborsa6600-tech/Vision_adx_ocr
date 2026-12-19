@@ -11,3 +11,14 @@
 - PDF/प्रतिमा drag-drop + picker आयात, मराठी/English त्रुटी संदेश.
 - Self-hosted PDF.js पूर्वावलोकन, lazy thumbnails, zoom/fit, navigation.
 - OCR shell फक्त; engine Phase 3. कोणताही बनावट निकाल नाही.
+
+## 0.3.0 — Phase 3 local OCR engine (2026-12-19, अप्रकाशित)
+- Self-hosted Tesseract.js OCR: mar/hin/eng, पानागणिक PDF/प्रतिमा,
+  progress/cancel/retry, संपादनीय मजकूर, confidence, कमी-आत्मविश्वास
+  शब्द, copy/.txt download. संस्कृत model नाही (disabled, प्रामाणिक नोंद).
+- Preprocessing: deskew (projection profile), contrast, Otsu, adaptive,
+  isolated-pixel denoise (मात्रा जपून), conservative blank detection.
+- बाराखडी grid gutter-विस्तार + layout-आधारित PSM निवड (benchmark पुरावा).
+- CER/WER metrics + headless benchmark/smoke harness (`scripts/`).
+- Corpus auto CER 5.07%/WER 13.19% (baseline 5.62/17.72 पेक्षा चांगले;
+  <5% लक्ष्य अजून नाही). Live site/deploy बदललेला नाही.

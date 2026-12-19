@@ -4,9 +4,10 @@
 commit/push → remote/CI पडताळणी → मराठी अहवाल → **मंजुरीची प्रतीक्षा**.
 
 - Phase 0: audit ✅ · Phase 0.1: baseline (CER 5.62/WER 17.72 ऐतिहासिक) ✅
-- Phase 1: foundation, CI, manual deploy, security defaults (सुरू)
-- Phase 2: premium UI, import, preview, thumbnails, zoom
-- Phase 3: local OCR engine (Tesseract.js), model निवड मोजमाप, खरे पुस्तक scan
+- Phase 1: foundation, CI, manual deploy, security defaults ✅
+- Phase 2: premium UI, import, preview, thumbnails, zoom ✅
+- Phase 3: local OCR engine (Tesseract.js), model निवड मोजमाप ✅
+  (खरे पुस्तक scan अजून मिळालेले नाहीत — Phase 4 पूर्वअट)
 - Phase 4: Marathi/Hindi/Sanskrit/English अचूकता; Sanskrit on-demand निर्णय
 - Phase 5: layout, tables, columns, reading order
 - Phase 6: Unicode DOCX export + ५-पट पडताळणी

@@ -4,9 +4,11 @@
 यांचे editable Unicode DOCX मध्ये रूपांतरण. Hindi, Sanskrit (ऐच्छिक,
 on-demand) आणि English समर्थन नियोजित.
 
-> **स्थिती: Phase 1 foundation (पुनर्बांधणी).** हे प्रकाशनासाठी तयार app नाही.
-> संपूर्ण UI Phase 2 मध्ये, OCR engine Phase 3 मध्ये. Live site अजून जुनीच आहे;
-> अपूर्ण build कधीही auto-deploy होत नाही.
+> **स्थिती: Phase 3 — स्थानिक OCR engine (अप्रकाशित).** मराठी/हिन्दी/English
+> OCR पूर्णपणे उपकरणावर चालतो. संस्कृत model (`san.traineddata`) अजून
+> bundle केलेले नाही — ते self-host केल्याशिवाय संस्कृत OCR चालत नाही.
+> DOCX export Phase 6 मध्ये. Live site अजून जुनीच आहे; अपूर्ण build
+> कधीही auto-deploy होत नाही.
 
 ## तत्त्वे
 - दस्तऐवज उपकरणाबाहेर जात नाही. Google Drive OCR / Gemini / cloud OCR नाही.
@@ -23,7 +25,9 @@ npm run verify:integrity
 npm run verify:fixtures
 npm run build           # dist/ तयार करते
 ```
-Node >= 20. कोणतेही npm dependency नाही (Phase 1).
+Node >= 20. कोणतेही npm dependency नाही.
+Headless OCR benchmark/smoke (CI मध्ये नाही, जड आहे):
+`CHROME_BIN=<chromium> bun scripts/benchmark-ocr.mjs [--smoke]`
 
 दस्तऐवज: [ARCHITECTURE](ARCHITECTURE.md) · [ROADMAP](ROADMAP.md) ·
 [SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TESTING](TESTING.md) ·

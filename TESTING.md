@@ -1,12 +1,18 @@
 # Testing
 
 - `npm test` — `tests/unit/` (node:test): config invariants, Devanagari
-  Unicode validation, empty-OCR confidence regression.
+  Unicode validation, empty-OCR confidence regression, preprocessing
+  (blank/Otsu/adaptive/deskew/matra-preservation), result normalization
+  (bbox-less text, reading order, low-confidence), CER/WER metrics,
+  language availability (Sanskrit unavailable).
 - `npm run lint` — syntax, CSP, no-external-URL, no-web-storage invariants.
 - `npm run verify:integrity` — vendor SHA-256. `verify:fixtures` — preserved
   corpus/validation/CSV अस्तित्व + JSON parse.
-- Legacy browser/benchmark scripts: `tests/legacy/` (संदर्भ; नवीन harness
-  Phase 3/7 मध्ये corpus वर पुन्हा बांधला जाईल — जड OCR CI मध्ये नाही).
+- `scripts/benchmark-ocr.mjs` — headless Chromium मध्ये खरा OCR:
+  corpus वर सर्व preprocessing/PSM/भाषा config चे CER/WER + validation
+  set वर raw विरुद्ध auto; `--smoke` = UI मधून प्रतिमा/blank/PDF OCR.
+  जड असल्याने CI मध्ये नाही; स्थानिक चालवावे (`CHROME_BIN` लागतो).
+- Legacy browser/benchmark scripts: `tests/legacy/` (संदर्भ फक्त).
 - iPad Safari प्रत्यक्ष चाचणी अपडताळलेली आहे; Phase 9 पूर्वी smoke test आवश्यक.
 
 ## Obsolete legacy files
