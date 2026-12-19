@@ -2,8 +2,10 @@
 // Fully self-hosted: library, worker, WASM core and traineddata all
 // load from vendor/ on this origin under strict CSP (connect-src
 // 'self' blob:). No CDN, no cloud OCR, no document transfer.
-// cacheMethod 'none' keeps traineddata out of web storage. At most
-// three workers exist: primary languages + two cached candidate sets.
+// cacheMethod 'none' keeps traineddata out of web storage. Worker
+// count is device-profile bound (Phase 7.1): standard = primary +
+// two cached candidate sets; constrained (iPad/low-memory) =
+// primary + one, with periodic worker recycling between pages.
 //
 // Phase 4: when the primary pass leaves suspect words, selective
 // candidate passes run — alternate languages (mar+hin for ऋ, san
@@ -15,6 +17,7 @@
 import { OcrEngine } from './engine-interface.js';
 import { OcrError, ErrorCodes } from '../core/errors.js';
 import { languageByCode } from '../core/config.js';
+import { currentDeviceProfile } from '../core/device-profile.js';
 import { preprocessGray, choosePsm, upscaleGray } from './preprocess.js';
 import { analyzeGrid, expandGrid, layoutPsm } from './grid.js';
 import { eraseRulings } from '../layout/layout.js';
@@ -93,18 +96,25 @@ function remapLines(lines, words) {
 }
 
 export class TesseractOcrEngine extends OcrEngine {
-  constructor({ onProgress } = {}) {
+  // profile/workerFactory are injectable for unit tests; production
+  // detects the device profile (iPad Safari => constrained).
+  constructor({ onProgress, profile, workerFactory } = {}) {
     super();
     this.onProgress = onProgress || (() => {});
+    this.profile = profile || currentDeviceProfile().profile;
+    this.workerFactory = workerFactory || null;
     this.worker = null;
     this.languages = [];
-    this.candidates = new Map(); // key -> worker, LRU, max 2 cached
+    this.candidates = new Map(); // key -> worker, LRU, profile-capped
     this.cancelled = false;
     this.busy = false;
     this.cancelReject = null; // settles in-flight recognize on cancel
+    this.pagesSinceCandidateRecycle = 0;
+    this.pagesSincePrimaryRecycle = 0;
   }
 
   async createWorker(langs) {
+    if (this.workerFactory) return this.workerFactory(langs);
     const Tesseract = await loadLibrary();
     return Tesseract.createWorker(langs.join('+'), 1, {
       // Wrapper decodes the self-hosted Sanskrit .b64 asset inside
@@ -142,8 +152,14 @@ export class TesseractOcrEngine extends OcrEngine {
       return cached;
     }
     const worker = await this.createWorker(langs);
+    if (this.cancelled) {
+      // Created while cancel terminated the known workers: do not
+      // leak it into the cache.
+      try { await worker.terminate(); } catch { /* already gone */ }
+      throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
+    }
     this.candidates.set(key, worker);
-    while (this.candidates.size > 2) {
+    while (this.candidates.size > this.profile.maxCachedCandidateWorkers) {
       const [oldKey, oldWorker] = this.candidates.entries().next().value;
       this.candidates.delete(oldKey);
       try { await oldWorker.terminate(); } catch { /* already gone */ }
@@ -152,27 +168,37 @@ export class TesseractOcrEngine extends OcrEngine {
   }
 
   async recognizeOnce(worker, gray, width, height, psm, dpi, canvasFactory, extra = {}) {
-    await worker.setParameters({
-      tessedit_pageseg_mode: String(psm),
-      preserve_interword_spaces: '1',
-      user_defined_dpi: String(dpi),
-      tessedit_char_blacklist: '',
-      ...extra,
-    });
-    if (this.cancelled) {
-      throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
-    }
-    // Tesseract.js: terminating a worker does not settle a pending
-    // recognize() promise, so race it against cancellation (Phase 5
-    // 251-page smoke found the UI stuck after cancel).
+    // Tesseract.js: terminating a worker settles neither a pending
+    // recognize() nor a pending setParameters() promise, so race
+    // the whole pass against cancellation (Phase 5 found the
+    // recognize() case; Phase 7.1 iPad-profile smoke found cancel
+    // during setParameters hanging the UI with busy=true).
     const cancelled = new Promise((_, reject) => { this.cancelReject = reject; });
+    let canvas = null;
+    const pass = (async () => {
+      await worker.setParameters({
+        tessedit_pageseg_mode: String(psm),
+        preserve_interword_spaces: '1',
+        user_defined_dpi: String(dpi),
+        tessedit_char_blacklist: '',
+        ...extra,
+      });
+      if (this.cancelled) {
+        throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
+      }
+      canvas = canvasFactory(gray, width, height);
+      const { data } = await worker.recognize(canvas);
+      return data;
+    })();
+    pass.catch(() => {}); // race loser must not surface as unhandled
     let data;
     try {
-      ({ data } = await Promise.race([
-        worker.recognize(canvasFactory(gray, width, height)), cancelled,
-      ]));
+      data = await Promise.race([pass, cancelled]);
     } finally {
       this.cancelReject = null;
+      // Free the RGBA canvas backing store promptly (Phase 7.1);
+      // on cancel the worker is terminated, so nothing reads it.
+      try { canvasFactory.release?.(canvas); } catch { /* already gone */ }
     }
     if (this.cancelled) {
       throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
@@ -213,9 +239,42 @@ export class TesseractOcrEngine extends OcrEngine {
           ms: Math.round(performance.now() - t0),
           replaced: 0, error: String(err?.message || err),
         });
+      } finally {
+        step.gray = null; // release candidate gray buffer (Phase 7.1)
       }
     }
     return { words, replacements, passes };
+  }
+
+  /**
+   * Between-pages worker recycling (constrained profile): terminate
+   * cached candidate workers every N pages and recreate the primary
+   * every M pages, bounding WASM heap growth over a long book. Same
+   * models/parameters, so recognition output is unchanged. A failed
+   * primary recreation surfaces as a typed OCR error, never silently.
+   */
+  async maybeRecycleWorkers() {
+    const { recycleCandidateEveryPages, recyclePrimaryEveryPages } = this.profile;
+    if (recycleCandidateEveryPages > 0
+      && this.pagesSinceCandidateRecycle >= recycleCandidateEveryPages
+      && this.candidates.size) {
+      const workers = [...this.candidates.values()];
+      this.candidates.clear();
+      this.pagesSinceCandidateRecycle = 0;
+      for (const w of workers) {
+        try { await w.terminate(); } catch { /* already gone */ }
+      }
+    }
+    if (recyclePrimaryEveryPages > 0
+      && this.pagesSincePrimaryRecycle >= recyclePrimaryEveryPages
+      && this.worker) {
+      const langs = this.languages;
+      const old = this.worker;
+      this.worker = null;
+      this.pagesSincePrimaryRecycle = 0;
+      try { await old.terminate(); } catch { /* already gone */ }
+      this.worker = await this.createWorker(langs);
+    }
   }
 
   /**
@@ -231,6 +290,13 @@ export class TesseractOcrEngine extends OcrEngine {
     }
     if (this.cancelled) {
       throw new OcrError(ErrorCodes.OCR_CANCELLED, 'OCR रद्द केला. (OCR cancelled.)');
+    }
+    try {
+      await this.maybeRecycleWorkers();
+    } catch (err) {
+      throw new OcrError(ErrorCodes.OCR_FAILED,
+        `OCR worker पुन्हा सुरू करता आला नाही: ${err?.message || err} `
+        + '(Could not restart the OCR worker; retry the page.)');
     }
     const started = performance.now();
     this.busy = true;
@@ -349,6 +415,8 @@ export class TesseractOcrEngine extends OcrEngine {
         `OCR अयशस्वी: ${err?.message || err} (OCR failed; retry the page.)`);
     } finally {
       this.busy = false;
+      this.pagesSinceCandidateRecycle++;
+      this.pagesSincePrimaryRecycle++;
     }
   }
 
@@ -367,13 +435,17 @@ export class TesseractOcrEngine extends OcrEngine {
     this.worker = null;
     this.candidates.clear();
     this.languages = [];
+    this.pagesSinceCandidateRecycle = 0;
+    this.pagesSincePrimaryRecycle = 0;
     for (const worker of workers) {
       try { await worker.terminate(); } catch { /* already gone */ }
     }
   }
 }
 
-/** Browser canvas factory: grayscale buffer -> canvas. */
+/** Browser canvas factory: grayscale buffer -> canvas.
+ *  grayToCanvas.release zeroes the canvas so its RGBA backing store
+ *  is freed between passes instead of lingering until GC. */
 export function grayToCanvas(gray, width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -389,3 +461,6 @@ export function grayToCanvas(gray, width, height) {
   ctx.putImageData(image, 0, 0);
   return canvas;
 }
+grayToCanvas.release = (canvas) => {
+  if (canvas) { canvas.width = 0; canvas.height = 0; }
+};

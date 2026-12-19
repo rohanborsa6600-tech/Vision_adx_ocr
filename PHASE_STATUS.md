@@ -81,3 +81,13 @@
   Tests 77/77. **Production verdict: NO-GO** — iPad Safari प्रत्यक्ष,
   Word/Pages, खऱ्या पुस्तकांचे scan अजून अपडताळलेले.
   Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
+- Phase 7.1 ✅ code stabilization (2026-12-20, अप्रकाशित, v0.7.1):
+  adaptive device profile (iPad/constrained: primary+1 candidate
+  worker, preview 8 MP, OCR 9 MP cap, worker recycling 25/50 पाने;
+  standard: Phase 7 वर्तन), memory release (gray/canvas), ETA +
+  सरासरी/पान + 50/100-पान इशारा व cancel/resume, import magic-byte
+  तपासणी + HEIC स्पष्ट त्रुटी. Tests 92/92.
+  Benchmark rerun identical: corpus CER 3.32%/WER 9.28%, validation CER 1.75%/WER 5.26% (Phase 7 शी तंतोतंत).
+  Production verdict अजून **NO-GO** — iPad Safari प्रत्यक्ष,
+  Word/Pages, खऱ्या पुस्तकांचे scan अपडताळलेले.
+  Live site बदललेली नाही (`ef2bb65`); production deploy नाही.

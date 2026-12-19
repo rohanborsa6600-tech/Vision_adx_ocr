@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.1 — Phase 7.1 stabilization (2026-12-20, अप्रकाशित)
+- Adaptive device profile (`src/core/device-profile.js`): iPad/iOS
+  (MacIntel+touch सह), low-memory किंवा few-core उपकरणांवर
+  constrained profile — primary + जास्तीत जास्त 1 cached candidate
+  worker (एकूण <=2), preview cap 8 MP, OCR render cap 9 MP
+  (A4@300dpi ~8.7 MP, त्यामुळे प्रमाण पानांवर तोटा नाही),
+  candidate workers दर 25 पानांनी व primary दर 50 पानांनी recycle.
+  Standard profile वर Phase 7 वर्तन तसेच (2 cached, 16/12 MP).
+- Memory: candidate gray buffers व canvas backing store लगेच मुक्त,
+  पानाचा gray buffer structure नंतर सोडला जातो.
+- OCR प्रगती: गेलेला वेळ, सरासरी वेळ/पान, उरलेला अंदाज (mm:ss);
+  50+ / 100+ पानांवर OCR-all आधी इशारा + अंदाज (251 पाने/23.9 मि
+  मोजमापावर आधारित, अंदाज म्हणून नमूद); रद्द केल्यावर पूर्ण पाने
+  राहतात आणि OCR-all पुन्हा दाबल्यास उरलेली पानेच चालतात (resume).
+- Import magic-byte तपासणी (PDF/PNG/JPEG/WebP/GIF/BMP); renamed
+  फाइल नाकारली जाते. HEIC/HEIF/AVIF ला स्पष्ट त्रुटी संदेश.
+- frame-ancestors header व Actions SHA pinning: SECURITY.md मध्ये
+  नोंद (workflows push 403 असल्याने Rohan चा manual step).
+- Tests 92/92 (15 नवीन). OCR model मर्यादा (वाङ्मय/अॅप/ॲ/grid)
+  तशाच — hardcoded substitution नाही.
+- Live unchanged, no deploy.
+
 ## 0.7.0 — Phase 7 audit + bug fixing (2026-12-20, अप्रकाशित)
 - DOCX: edited-table text loss, table silent-loss/span clamp, TOC
   field-result + TOCHeading, OOXML schema child-order, XML

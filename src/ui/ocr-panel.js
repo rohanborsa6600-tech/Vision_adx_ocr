@@ -6,6 +6,7 @@ import { TesseractOcrEngine, grayToCanvas, validateLanguages } from '../ocr/engi
 import { LOW_CONFIDENCE } from '../ocr/result.js';
 import { buildPageStructure, buildDocumentStructure } from '../layout/layout.js';
 import { exportDocx } from '../docx/export-interface.js';
+import { EtaTracker, largeDocWarning } from './ocr-eta.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -52,15 +53,24 @@ export function initOcrPanel({ viewer }) {
   let progressBase = 0;
   let progressTotal = 1;
   let progressPage = 0;
+  let etaTracker = null;   // Phase 7.1 elapsed/avg/ETA
+  let etaTimer = null;
   function updateProgress() {
     const within = engineProgress?.status === 'recognizing text'
       && typeof engineProgress.progress === 'number' ? engineProgress.progress : 0;
     const pct = Math.min(100, ((progressBase + within) / progressTotal) * 100);
     els.progressWrap.hidden = false;
     els.progress.value = pct;
-    els.progressLabel.textContent =
+    let label =
       `OCR पान ${progressPage} (${progressBase + 1}/${progressTotal})`
       + (engineProgress ? ` · ${engineProgress.status}` : '');
+    if (etaTracker && progressTotal > 1) {
+      const snap = etaTracker.snapshot(Date.now());
+      label += ` · गेलेला वेळ ${snap.elapsed}`
+        + (snap.avgPerPage ? ` · सरासरी ${snap.avgPerPage}/पान` : '')
+        + ` · उरलेला अंदाज ~${snap.eta}`;
+    }
+    els.progressLabel.textContent = label;
   }
   function syncButtons() {
     const hasDoc = viewer.state.hasDocument;
@@ -191,6 +201,8 @@ export function initOcrPanel({ viewer }) {
     running = true;
     cancelRequested = false;
     progressTotal = pages.length;
+    etaTracker = new EtaTracker(pages.length, Date.now());
+    etaTimer = setInterval(() => { if (running) updateProgress(); }, 1000);
     syncButtons();
     const generation = viewer.state.generation;
     try {
@@ -216,6 +228,7 @@ export function initOcrPanel({ viewer }) {
             structures.set(page, buildPageStructure(result,
               result.mode === 'grid' ? {} : rendered));
           } catch { structures.delete(page); }
+          rendered.gray = null; // release page gray buffer (Phase 7.1)
           edits.delete(page);
           pageErrors.delete(page);
           if (page === viewer.state.page) showPage(page);
@@ -224,9 +237,12 @@ export function initOcrPanel({ viewer }) {
           pageErrors.set(page, err.message);
           if (page === viewer.state.page) showPage(page);
         }
+        if (etaTracker) etaTracker.pageDone(Date.now());
+        updateProgress();
       }
       els.status.textContent = cancelRequested
-        ? 'OCR रद्द केला. पूर्ण झालेली पाने ठेवली आहेत.'
+        ? 'OCR रद्द केला. पूर्ण झालेली पाने ठेवली आहेत; '
+          + '“सर्व पाने OCR करा” पुन्हा दाबल्यास उरलेली पानेच पुढे चालतील.'
         : `OCR पूर्ण: ${results.size} पाने तयार`
           + (pageErrors.size ? `, ${pageErrors.size} पाने अयशस्वी (पुन्हा प्रयत्न शक्य).` : '.');
     } catch (err) {
@@ -234,6 +250,8 @@ export function initOcrPanel({ viewer }) {
       else els.status.textContent = 'OCR रद्द केला.';
     } finally {
       running = false;
+      if (etaTimer) { clearInterval(etaTimer); etaTimer = null; }
+      etaTracker = null;
       els.progressWrap.hidden = true;
       showPage(viewer.state.page || shownPage);
       syncButtons();
@@ -241,8 +259,26 @@ export function initOcrPanel({ viewer }) {
   }
 
   els.runPage.addEventListener('click', () => runPages([viewer.state.page]));
-  els.runAll.addEventListener('click', () =>
-    runPages(Array.from({ length: viewer.state.pageCount }, (_, i) => i + 1)));
+  els.runAll.addEventListener('click', () => {
+    const all = Array.from({ length: viewer.state.pageCount }, (_, i) => i + 1);
+    // Resume semantics (Phase 7.1): OCR-all runs only pages without
+    // a result, so after a cancel it continues where it stopped.
+    // When every page already has a result it re-runs all pages.
+    const pending = all.filter((n) => !results.has(n));
+    const pages = pending.length ? pending : all;
+    const warning = largeDocWarning(pages.length);
+    if (warning && !window.confirm(
+      `${warning.messageMr}\n\n${warning.messageEn}`)) {
+      els.status.textContent = 'OCR सुरू केले नाही.';
+      return;
+    }
+    if (pending.length && pending.length < all.length) {
+      els.status.textContent =
+        `आधीची ${all.length - pending.length} पाने तयार आहेत; `
+        + `उरलेली ${pending.length} पाने OCR करत आहे.`;
+    }
+    runPages(pages);
+  });
   els.retry.addEventListener('click', () => runPages([shownPage]));
   els.cancel.addEventListener('click', async () => {
     cancelRequested = true;

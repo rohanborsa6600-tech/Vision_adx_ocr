@@ -1,6 +1,8 @@
 // Document viewer (Phase 2 preview + Phase 3 OCR page rendering).
 // All processing is local; files never leave the device.
-import { validateImport, formatBytes } from './import-validation.js';
+import { validateImport, verifyImportBytes, formatBytes }
+  from './import-validation.js';
+import { currentDeviceProfile } from '../core/device-profile.js';
 import { ViewerState, fitScale, thumbnailScale, pixelCapFactor } from './viewer-state.js';
 import { toGrayscale } from '../ocr/preprocess.js';
 
@@ -8,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 
 export function initViewer({ onDocumentChange, onPageChange } = {}) {
   const state = new ViewerState();
+  // Phase 7.1: constrained devices (iPad/low-memory) get lower
+  // preview/OCR canvas caps; standard keeps Phase 7 caps.
+  const profile = currentDeviceProfile().profile;
   let pdfDoc = null;          // PDF.js document proxy
   let pdfLoadingTask = null;  // PDF.js loading task (owns destroy() in v6)
   let pdfLib = null;
@@ -85,6 +90,23 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
       setStatus('');
       return;
     }
+    // Magic-byte verification (Phase 7.1): declared type/extension
+    // must match the actual bytes before any parser runs. The
+    // currently open document is left untouched on rejection.
+    try {
+      const head = new Uint8Array(
+        await file.slice(0, 2048).arrayBuffer());
+      const verified = verifyImportBytes(check.kind, head);
+      if (!verified.ok) {
+        setError(`${verified.messageMr} (${verified.messageEn})`);
+        setStatus('');
+        return;
+      }
+    } catch {
+      setError('फाइल वाचता आली नाही. (Could not read the file.)');
+      setStatus('');
+      return;
+    }
     cleanupDocument();
     setProgress(10, 'फाइल उघडत आहे…');
     try {
@@ -157,9 +179,10 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
       ? fitScale(base.width, base.height, Math.max(280, box.width - 32), Math.max(320, box.height - 32))
       : state.zoom;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    // Cap preview canvas at 16 MP (iPad Safari canvas limits / DoS).
+    // Cap preview canvas by device profile (16 MP standard,
+    // 8 MP constrained; iPad Safari canvas limits / DoS).
     const cap = pixelCapFactor(base.width * scale * dpr,
-      base.height * scale * dpr, 16 * 1024 * 1024);
+      base.height * scale * dpr, profile.previewMaxPixels);
     const viewport = page.getViewport({ scale: scale * dpr * cap });
     els.canvas.width = Math.floor(viewport.width);
     els.canvas.height = Math.floor(viewport.height);
@@ -260,11 +283,13 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
         const page = await pdfDoc.getPage(pageNumber);
         const base = page.getViewport({ scale: 1 });
         let scale = 300 / 72;
-        const maxPixels = 12 * 1024 * 1024;
+        const maxPixels = profile.ocrMaxPixels;
         if (base.width * scale * base.height * scale > maxPixels) {
           scale = Math.sqrt(maxPixels / (base.width * base.height));
         }
-        if (base.width * scale > 3600) scale = 3600 / base.width;
+        if (base.width * scale > profile.ocrMaxWidth) {
+          scale = profile.ocrMaxWidth / base.width;
+        }
         dpi = Math.round(scale * 72);
         const viewport = page.getViewport({ scale });
         canvas.width = Math.floor(viewport.width);
@@ -280,10 +305,10 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
         const nh = img.naturalHeight || 1;
         let scale = 1;
         if (nw < 1400) scale = Math.min(2, 2800 / nw);
-        if (nw * scale > 3600) scale = 3600 / nw;
-        // Same 12 MP cap as PDF: a tall image must not allocate a
-        // gigapixel canvas (Phase 7).
-        scale *= pixelCapFactor(nw * scale, nh * scale, 12 * 1024 * 1024);
+        if (nw * scale > profile.ocrMaxWidth) scale = profile.ocrMaxWidth / nw;
+        // Same profile MP cap as PDF: a tall image must not allocate
+        // a gigapixel canvas (Phase 7; 9 MP constrained in 7.1).
+        scale *= pixelCapFactor(nw * scale, nh * scale, profile.ocrMaxPixels);
         canvas.width = Math.max(1, Math.round(nw * scale));
         canvas.height = Math.max(1, Math.round(nh * scale));
         dpi = Math.round(150 * scale);
@@ -363,5 +388,6 @@ export function initViewer({ onDocumentChange, onPageChange } = {}) {
     resizeTimer = setTimeout(renderCurrentPage, 200);
   });
   setStatus('दस्तऐवज निवडा — PDF किंवा प्रतिमा. प्रक्रिया पूर्णपणे स्थानिक आहे.');
-  return { state, openFile, renderPageGray, getFile: () => currentFile };
+  return { state, openFile, renderPageGray, profile,
+    getFile: () => currentFile };
 }

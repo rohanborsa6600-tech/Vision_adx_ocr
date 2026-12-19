@@ -23,3 +23,9 @@ fix फक्त engine/preprocessing/candidate पुराव्यावर.
   regression नाही हे दाखवा.
 - खऱ्या जुन्या पुस्तकांचे scan मिळाल्यावर त्याच शब्दांची पुन्हा तपासणी करा;
   synthetic corpus वरील निकाल production certification नाही.
+
+## Phase 7.1 rerun (2026-12-20)
+Benchmark rerun identical to Phase 7: corpus CER 3.32% (78/2349)
+WER 9.28%, validation CER 1.75% (21/1200) WER 5.26%; lan54 6 edits,
+lan70 5 edits. वाङ्मय→वाद्य (clean), अॅप→अप, ॲल्युमिनियम→अंल्युमिनियम
+अजून तसेच — नवीन पुरावा नाही, hardcoded substitution केले नाही.
