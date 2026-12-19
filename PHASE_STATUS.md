@@ -47,6 +47,26 @@
   1.92%/6.32% (Phase 4 शी identical). Unit tests 47/47.
   Regression ledger: docs/REGRESSION_LEDGER.md.
   Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
-- पुढील: Phase 6 (DOCX export) — मंजुरीनंतरच. खऱ्या जुन्या मराठी
-  पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक आहेत; iPad Safari
-  प्रत्यक्ष चाचणी अपडताळलेली.
+- Phase 6 ✅ DOCX export (2026-12-19, अप्रकाशित): OOXML generator
+  (`src/docx/docx.js`, vendor JSZip, पूर्णपणे local), styles
+  (Title/Subtitle/H1–H6/Normal/Quote/List/Footnote/Header/Footer/TOC),
+  Devanagari complex-script fonts + mr/hi/sa/en lang, numbering,
+  footnotes, header/footer + PAGE field, TOC field + updateFields,
+  native tables (gridSpan + vMerge/rowSpan), illustration crop embed
+  किंवा explicit placeholder, unassigned section, page breaks.
+  तीन प्रकार: Original/Clean/Publication (फक्त typography, मजकूर
+  तसाच). संपादित मजकूर authoritative: unchanged→structure,
+  mapped→block मध्ये, diverged→पूर्ण मजकूर fallback paragraphs
+  (शून्य गळती). पाच-पट पडताळणी (`src/docx/validate.js`):
+  completeness/Unicode/structure/package + rendering
+  (LibreOffice headless सिद्ध; Word/Pages अपडताळलेले).
+  Bold/italic/underline: Tesseract विश्वसनीयपणे देत नाही — शोधून
+  लावले नाहीत (explicit runs असल्यासच). Unit tests 60/60,
+  headless OCR→DOCX (clean 30/30, market table 13/13 शब्द),
+  251-पानी synthetic DOCX ~0.2s + cancel/repeat.
+  OCR regression नाही: corpus CER 3.32%/WER 9.28%, validation
+  1.92%/6.32% (Phase 5 शी identical); layout fixtures 20/20.
+  Live site बदललेली नाही (`ef2bb65`); production deploy नाही.
+- पुढील: Phase 7 — मंजुरीनंतरच (Phase 6 नंतर थांबले). खऱ्या जुन्या
+  मराठी पुस्तकांचे scan + संदर्भ मजकूर अजून आवश्यक; iPad Safari व
+  Microsoft Word/Pages प्रत्यक्ष चाचणी अपडताळलेली.

@@ -25,7 +25,10 @@ for (const f of jsFiles) {
 for (const f of [...jsFiles.filter((p) => !p.endsWith('lint.mjs')), 'index.html']) {
   const text = readFileSync(f, 'utf8');
   for (const m of text.matchAll(/https?:\/\/[^\s"'\\)]+/g)) {
-    if (!m[0].startsWith('http://www.w3.org/')) fail.push(`external URL in ${f}: ${m[0]}`);
+    // XML namespace identifiers (OOXML/DC) are not network fetches.
+    if (!/^http:\/\/(www\.w3\.org|schemas\.openxmlformats\.org|schemas\.microsoft\.com|purl\.org)\//.test(m[0])) {
+      fail.push(`external URL in ${f}: ${m[0]}`);
+    }
   }
   if (/localStorage|sessionStorage/.test(text) && f.startsWith('src/')) {
     fail.push(`web storage use in ${f} (document content must never persist)`);

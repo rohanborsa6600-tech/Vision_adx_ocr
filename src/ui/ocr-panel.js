@@ -5,6 +5,7 @@
 import { TesseractOcrEngine, grayToCanvas, validateLanguages } from '../ocr/engine.js';
 import { LOW_CONFIDENCE } from '../ocr/result.js';
 import { buildPageStructure, buildDocumentStructure } from '../layout/layout.js';
+import { exportDocx } from '../docx/export-interface.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,7 +19,13 @@ export function initOcrPanel({ viewer }) {
     progressWrap: $('progress-wrap'), progress: $('progress'),
     progressLabel: $('progress-label'), status: $('status'), error: $('error'),
     langBoxes: [...document.querySelectorAll('input[name="ocr-lang"]')],
+    docxBtn: $('docx-btn'), docxCancel: $('docx-cancel-btn'),
+    docxMode: $('docx-mode'), docxHeaderFooter: $('docx-header-footer'),
+    docxToc: $('docx-toc'), docxProgress: $('docx-progress'),
+    docxValidation: $('docx-validation'),
   };
+  let exporting = false;
+  let exportCancel = false;
   const results = new Map();   // page -> result
   const edits = new Map();     // page -> user-edited text
   const pageErrors = new Map();
@@ -64,6 +71,9 @@ export function initOcrPanel({ viewer }) {
     els.copy.disabled = !els.text.value;
     els.download.disabled = results.size === 0 && !els.text.value;
     els.structureDownload.disabled = structures.size === 0;
+    els.docxBtn.disabled = exporting || running
+      || (structures.size === 0 && results.size === 0 && edits.size === 0);
+    els.docxCancel.disabled = !exporting;
   }
 
   function showPage(page) {
@@ -262,6 +272,147 @@ export function initOcrPanel({ viewer }) {
     a.download = `${(viewer.state.name || 'ocr').replace(/\.[^.]+$/, '')}-ocr.txt`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  // --- Phase 6 DOCX export -------------------------------------------
+  // Authoritative text: user edits win (see src/docx/docx.js planPage).
+  // Illustration regions are cropped from a fresh page render; if a
+  // crop fails the generator emits an explicit placeholder instead.
+  async function cropIllustrations(pages) {
+    const images = new Map();
+    for (const page of pages) {
+      if (exportCancel) break;
+      const idx = page.blocks
+        .map((b, i) => (b.type === 'illustration' && b.bbox ? i : -1))
+        .filter((i) => i >= 0);
+      if (!idx.length) continue;
+      let rendered = null;
+      try {
+        rendered = await viewer.renderPageGray(page.page);
+        for (const i of idx) {
+          const bb = page.blocks[i].bbox;
+          const x0 = Math.max(0, Math.floor(bb.x0));
+          const y0 = Math.max(0, Math.floor(bb.y0));
+          const w = Math.min(rendered.width - x0, Math.ceil(bb.x1 - bb.x0));
+          const h = Math.min(rendered.height - y0, Math.ceil(bb.y1 - bb.y0));
+          if (w < 8 || h < 8) continue;
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          const img = ctx.createImageData(w, h);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const g = rendered.gray[(y0 + y) * rendered.width + x0 + x];
+              const o = (y * w + x) * 4;
+              img.data[o] = g; img.data[o + 1] = g; img.data[o + 2] = g;
+              img.data[o + 3] = 255;
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+          const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+          canvas.width = 0; canvas.height = 0;
+          if (blob) {
+            images.set(`${page.page}:${i}`, {
+              data: new Uint8Array(await blob.arrayBuffer()),
+              ext: 'png', width: w, height: h,
+            });
+          }
+        }
+      } catch { /* placeholder path in generator; never silent */ }
+      rendered = null; // release gray buffer before next page
+    }
+    return images;
+  }
+
+  function renderDocxValidation(report, validation) {
+    const [c, u, st, pk] = validation.passes;
+    const lines = [
+      `पूर्णता (completeness): ${c.exportedTokens}/${c.expectedTokens} शब्द`
+        + ` — missing ${c.missingCount}, extra ${c.extraCount}`
+        + (c.ok ? ' ✓' : ' ⚠'),
+      `Unicode: NFC ${u.nfc ? '✓' : '⚠'}, DOCX मुळे नवीन समस्या ${u.newIssuesIntroduced}`
+        + ` (OCR/संपादित मजकुरातील आधीच्या समस्या: ${u.authoritativeIssues})`,
+      `रचना: शीर्षके ${st.headings}, यादी-मुद्दे ${st.listItems}, तक्ते ${st.tables},`
+        + ` तळटिपा ${st.footnotes}, चित्रे ${st.images}, पान-विराम ${st.pageBreaks}`,
+      `Package (XML/rels): ${pk.ok ? '✓' : '⚠'} (${pk.xmlParts} XML भाग)`,
+      'Rendering (Word/Pages): या उपकरणावर अपडताळलेले नाही.',
+      `प्रकार: ${report.mode} · पाने: ${report.pages}`
+        + ` · चित्रे embedded ${report.illustrationsEmbedded}`
+        + ` / placeholder ${report.illustrationsPlaceholder}`,
+      ...report.substitutions.map((x) => `नोंद: ${x}`),
+      ...report.warnings.map((x) => `इशारा: ${x}`),
+    ];
+    const ul = document.createElement('ul');
+    for (const line of lines) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    }
+    els.docxValidation.replaceChildren(ul);
+  }
+
+  els.docxCancel.addEventListener('click', () => { exportCancel = true; });
+  els.docxBtn.addEventListener('click', async () => {
+    if (exporting) return;
+    exporting = true;
+    exportCancel = false;
+    setError('');
+    syncButtons();
+    let url = null;
+    try {
+      const pageNos = [...new Set([...structures.keys(), ...results.keys(),
+        ...edits.keys()])].sort((a, b) => a - b);
+      const pages = pageNos.map((n) => structures.get(n)
+        || { page: n, blocks: [] });
+      const structure = buildDocumentStructure(pages);
+      els.docxProgress.textContent = 'चित्र-क्षेत्रे तयार करत आहे…';
+      const images = await cropIllustrations(structure.pages);
+      if (exportCancel) throw Object.assign(
+        new Error('DOCX export cancelled'), { code: 'DOCX_CANCELLED' });
+      const editedTexts = {};
+      const ocrTexts = {};
+      pageNos.forEach((n) => {
+        if (edits.has(n)) editedTexts[n] = edits.get(n);
+        if (results.has(n)) ocrTexts[n] = results.get(n).text;
+      });
+      const langs = selectedLanguages();
+      const { blob, report, validation } = await exportDocx(structure, {
+        mode: els.docxMode.value,
+        includeHeaderFooter: els.docxHeaderFooter.checked,
+        includeToc: els.docxToc.checked
+          || els.docxMode.value === 'publication',
+        title: (viewer.state.name || '').replace(/\.[^.]+$/, ''),
+        language: langs.includes('san') ? 'san'
+          : langs.includes('hin') && !langs.includes('mar') ? 'hin' : 'mar',
+        editedTexts, ocrTexts, images,
+        shouldCancel: () => exportCancel,
+        onProgress: (m) => {
+          els.docxProgress.textContent = m.phase === 'zip'
+            ? `DOCX बांधत आहे… ${Math.round(m.percent)}%`
+            : `DOCX तयार करत आहे… पान ${m.page}/${m.pages}`;
+        },
+      });
+      images.clear(); // release cropped image buffers
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(viewer.state.name || 'ocr').replace(/\.[^.]+$/, '')}.docx`;
+      a.click();
+      renderDocxValidation(report, validation);
+      els.docxProgress.textContent = validation.ok
+        ? 'DOCX तयार ✓ (पडताळणी खाली). पुन्हा निर्यात शक्य आहे.'
+        : 'DOCX तयार, पण पडताळणीत इशारे आहेत — खाली पहा.';
+      els.status.textContent = 'DOCX डाउनलोड सुरू झाला.';
+    } catch (err) {
+      els.docxProgress.textContent = err.code === 'DOCX_CANCELLED'
+        ? 'DOCX निर्यात रद्द केला. पुन्हा प्रयत्न शक्य आहे.'
+        : '';
+      if (err.code !== 'DOCX_CANCELLED') setError(err.message || String(err));
+    } finally {
+      exporting = false;
+      if (url) setTimeout(() => URL.revokeObjectURL(url), 4000);
+      syncButtons();
+    }
   });
 
   els.structureDownload.addEventListener('click', () => {

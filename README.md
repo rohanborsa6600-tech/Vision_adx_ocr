@@ -4,10 +4,10 @@
 यांचे editable Unicode DOCX मध्ये रूपांतरण. Hindi, Sanskrit (ऐच्छिक,
 on-demand) आणि English समर्थन नियोजित.
 
-> **स्थिती: Phase 4 — अचूकता + संस्कृत (अप्रकाशित).** मराठी/हिन्दी/
-> English/संस्कृत OCR पूर्णपणे उपकरणावर चालतो; संशयित शब्दांची
-> दुसरी तपासणी (candidate passes) आपोआप होते व नोंदवली जाते.
-> DOCX export Phase 6 मध्ये. Live site अजून जुनीच आहे; अपूर्ण build
+> **स्थिती: Phase 6 — DOCX export (अप्रकाशित).** मराठी/हिन्दी/
+> English/संस्कृत OCR + रचना ओळख + Unicode DOCX निर्यात पूर्णपणे
+> उपकरणावर चालते (Original/Clean/Publication प्रकार, TOC, तळटिपा,
+> तक्ते, header/footer). Live site अजून जुनीच आहे; अपूर्ण build
 > कधीही auto-deploy होत नाही.
 
 ## तत्त्वे
@@ -28,6 +28,8 @@ npm run build           # dist/ तयार करते
 Node >= 20. कोणतेही npm dependency नाही.
 Headless OCR benchmark/smoke (CI मध्ये नाही, जड आहे):
 `CHROME_BIN=<chromium> bun scripts/benchmark-ocr.mjs [--smoke]`
+DOCX तपासणी: `bun scripts/docx-check.mjs [out.docx]` (LibreOffice
+असल्यास rendering pass), `CHROME_BIN=<chromium> bun scripts/docx-browser-smoke.mjs`
 
 दस्तऐवज: [ARCHITECTURE](ARCHITECTURE.md) · [ROADMAP](ROADMAP.md) ·
 [SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TESTING](TESTING.md) ·

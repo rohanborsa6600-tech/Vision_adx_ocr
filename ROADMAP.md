@@ -11,7 +11,7 @@ commit/push → remote/CI पडताळणी → मराठी अहवा
 - Phase 4: Marathi/Hindi/Sanskrit/English अचूकता; Sanskrit on-demand ✅
   (corpus CER 3.32%; <2% लक्ष्य grid मर्यादेमुळे गाठले नाही)
 - Phase 5: layout, tables, columns, reading order
-- Phase 6: Unicode DOCX export + ५-पट पडताळणी
+- Phase 6: Unicode DOCX export + ५-पट पडताळणी ✅ (2026-12-19, अप्रकाशित)
 - Phase 7: accuracy optimization, benchmarking, regression
 - Phase 8: privacy/security/performance, मोठे दस्तऐवज
 - Phase 9: PWA, deployment, iPad Safari व cross-browser चाचणी

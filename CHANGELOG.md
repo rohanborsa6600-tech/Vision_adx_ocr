@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 — Phase 6 DOCX export (2026-12-19, अप्रकाशित)
+- OOXML DOCX generator (`src/docx/docx.js` + `validate.js`, self-hosted
+  JSZip vendor, fully local): content-types/rels/styles/numbering/
+  settings/fontTable/header/footer/footnotes/media parts, Devanagari
+  complex-script runs (w:cs, szCs, mr-IN/hi-IN/sa-IN/en-US), TOC field
+  + updateFields, PAGE field, native tables with gridSpan/vMerge
+  (layout now detects rowSpan from missing horizontal rulings),
+  illustration crop embedding or explicit placeholder, unassigned
+  section, page breaks between source pages.
+- Original/Clean/Publication modes (typography only, text unchanged);
+  UI mode/header-footer/TOC controls, progress, cancel, repeat,
+  validation summary distinguishing OCR-side vs DOCX-side issues.
+- Authoritative edited text: structure / edited-mapped /
+  edited-fallback routes, zero silent loss, reported per page.
+- Five-pass validation; LibreOffice headless rendering verified on
+  the synthetic sample, Word/Pages unverified. No invented
+  bold/italic/underline (Tesseract does not report them reliably).
+- Tests 60/60; OCR benchmark identical to Phase 5 (corpus CER
+  3.32%/WER 9.28%, validation 1.92%/6.32%); layout 20/20.
+
 ## 0.5.0 — Phase 5 layout/structure (2026-12-19, अप्रकाशित)
 - Structured document model (`src/layout/layout.js`, schema
   `vision-adx-ocr/structure@1`): headings, paragraphs, lists,

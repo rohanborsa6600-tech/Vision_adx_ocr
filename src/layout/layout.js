@@ -253,16 +253,31 @@ export function detectRuledTable(gray, width, height, words) {
   if (inside.length < 4) return null;
   const vAt = (x, y0, y1) => vertical.some((v) => Math.abs(v.x - x) <= 4
     && v.y0 <= y0 + 4 && v.y1 >= y1 - 4);
+  // Phase 6: a horizontal ruling missing across a column band means
+  // the cell continues into the next row (rowSpan / vertical merge).
+  const hAt = (y, x0, x1) => horizontal.some((h) => Math.abs(h.y - y) <= 4
+    && h.x0 <= x0 + 4 && h.x1 >= x1 - 4);
   const cells = [];
   const used = new Set();
+  const covered = new Set();
   for (let r = 0; r < rowsY.length - 1; r++) {
     let c = 0;
     while (c < colsX.length - 1) {
+      if (covered.has(`${r}:${c}`)) { c++; continue; }
       let span = 1;
       while (c + span < colsX.length - 1
         && !vAt(colsX[c + span], rowsY[r], rowsY[r + 1])) span++;
+      let rowSpan = 1;
+      while (r + rowSpan < rowsY.length - 1
+        && !hAt(rowsY[r + rowSpan], colsX[c], colsX[c + span])) rowSpan++;
+      for (let rr = r; rr < r + rowSpan; rr++) {
+        for (let cc = c; cc < c + span; cc++) {
+          if (rr !== r || cc !== c) covered.add(`${rr}:${cc}`);
+        }
+      }
       const cellBox = {
-        x0: colsX[c], y0: rowsY[r], x1: colsX[c + span], y1: rowsY[r + 1],
+        x0: colsX[c], y0: rowsY[r],
+        x1: colsX[c + span], y1: rowsY[r + rowSpan],
       };
       const cellWords = inside.filter((w) => !used.has(w)
         && cx(w.bbox) > cellBox.x0 && cx(w.bbox) < cellBox.x1
@@ -272,7 +287,7 @@ export function detectRuledTable(gray, width, height, words) {
           ? a.bbox.x0 - b.bbox.x0 : a.bbox.y0 - b.bbox.y0));
       cellWords.forEach((w) => used.add(w));
       cells.push({
-        row: r, col: c, rowSpan: 1, colSpan: span, bbox: cellBox,
+        row: r, col: c, rowSpan, colSpan: span, bbox: cellBox,
         text: cellWords.map((w) => w.text).join(' '), words: cellWords,
         confidence: meanConf(cellWords),
       });
@@ -476,6 +491,11 @@ export function buildPageStructure(result, page = {}) {
     b.confidence = b.confidence ?? meanConf(b.words);
     if (b.type === 'list-item') {
       b.type = 'list';
+      // Phase 6: ordered (numbered/lettered) vs bullet, for DOCX
+      // numbering. Marker text itself stays in item.rawText.
+      b.ordered = b.lines.some((l) =>
+        /^\s*(?:\d{1,3}[.)]|[०-९]{1,3}[.)]|[a-zA-Z][.)]|[अ-ह][.)]|\(\d{1,3}\)|\([०-९]{1,3}\))\s+/u
+          .test(l.text));
       b.items = b.lines.map((l) => ({
         text: l.text.replace(LIST_RE, '').trim(), rawText: l.text,
         bbox: l.bbox, words: l.words || [],

@@ -105,14 +105,35 @@
         <button id="ocr-copy-btn" type="button" disabled>Copy</button>
         <button id="ocr-download-btn" type="button" disabled>.txt डाउनलोड</button>
         <button id="structure-download-btn" type="button" disabled>रचना JSON</button>
-        <button type="button" disabled title="Phase 6 मध्ये उपलब्ध">DOCX (Phase 6)</button>
       </div>
+      <section id="docx-export" aria-label="DOCX निर्यात">
+        <h3>DOCX निर्यात</h3>
+        <div class="ocr-options">
+          <label>प्रकार (mode)
+            <select id="docx-mode">
+              <option value="original">Original — मूळ मांडणी</option>
+              <option value="clean" selected>Clean — स्वच्छ</option>
+              <option value="publication">Publication — प्रकाशन (TOC)</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="docx-header-footer" checked>
+            Header/Footer + पान क्रमांक (PAGE)</label>
+          <label><input type="checkbox" id="docx-toc">
+            अनुक्रमणिका (TOC field)</label>
+        </div>
+        <div class="ocr-actions">
+          <button id="docx-btn" type="button" class="primary" disabled>DOCX डाउनलोड</button>
+          <button id="docx-cancel-btn" type="button" disabled>रद्द करा</button>
+        </div>
+        <p id="docx-progress" class="ocr-note" aria-live="polite"></p>
+        <div id="docx-validation" aria-label="DOCX पडताळणी सारांश"></div>
+      </section>
     </aside>
   </div>
 </main>
 <input id="file-input" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
 <footer>
-  <p>Phase 5 — स्थानिक OCR + रचना ओळख (मराठी/हिन्दी/English/संस्कृत). कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+  <p>Phase 6 — स्थानिक OCR + रचना + DOCX निर्यात (मराठी/हिन्दी/English/संस्कृत). कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
 </footer>
 <script type="module" src="src/main.js"></script>
 </body>
