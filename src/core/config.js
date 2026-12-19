@@ -1,8 +1,8 @@
 // Central, immutable application configuration (Phase 1 foundation).
 export const APP_CONFIG = Object.freeze({
   name: 'VISION ADX OCR',
-  version: '0.1.0',
-  phase: 1,
+  version: '0.2.0',
+  phase: 2,
   // Strictly local architecture: documents never leave the device.
   processing: 'local-only',
   externalDocumentTransfer: false,

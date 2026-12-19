@@ -1,9 +1,9 @@
 {
   "name": "vision-adx-ocr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "VISION ADX OCR — Marathi-first, fully local OCR to Unicode DOCX (rebuild foundation, Phase 1)",
+  "description": "VISION ADX OCR — Marathi-first, fully local OCR to Unicode DOCX (Phase 2 UI/import/preview)",
   "engines": { "node": ">=20" },
   "scripts": {
     "lint": "node scripts/lint.mjs",

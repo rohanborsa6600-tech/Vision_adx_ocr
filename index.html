@@ -9,11 +9,60 @@
 <link rel="stylesheet" href="src/styles.css">
 </head>
 <body>
-<main id="app">
-  <h1>VISION ADX OCR</h1>
-  <p id="status">पुनर्बांधणी सुरू आहे — Phase 1 foundation. हे प्रकाशनासाठी तयार app नाही.</p>
-  <p>दस्तऐवज प्रक्रिया पूर्णपणे तुमच्या उपकरणावर (local) होईल. कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+<header class="topbar">
+  <div class="brand">
+    <h1>VISION ADX OCR</h1>
+    <p class="tagline">मराठी-प्रथम OCR · पूर्णपणे स्थानिक (local) प्रक्रिया</p>
+  </div>
+  <div class="topbar-actions">
+    <button id="theme-toggle" type="button" aria-label="प्रकाश / गडद स्वरूप बदला">◐</button>
+    <button id="open-btn" type="button" class="primary">दस्तऐवज उघडा</button>
+  </div>
+</header>
+<div id="progress-wrap" hidden>
+  <progress id="progress" max="100" value="0" aria-label="प्रगती"></progress>
+  <span id="progress-label"></span>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<p id="error" role="alert" hidden></p>
+<section id="dropzone" aria-label="फाइल आयात" tabindex="0">
+  <p class="dz-title">PDF किंवा प्रतिमा इथे ओढा</p>
+  <p class="dz-sub">किंवा “दस्तऐवज उघडा” दाबा. फाइल तुमच्या उपकरणावरच राहते — कुठेही पाठवली जात नाही.</p>
+  <p class="dz-sub">Drag a PDF or image here, or tap “Open document”. Files never leave this device.</p>
+</section>
+<main id="workspace" hidden>
+  <div class="toolbar" role="toolbar" aria-label="दस्तऐवज नियंत्रणे">
+    <span id="doc-meta" class="doc-meta"></span>
+    <span class="spacer"></span>
+    <button id="prev-page" type="button" aria-label="मागील पान">‹</button>
+    <label class="page-label">पान
+      <input id="page-input" type="number" min="1" value="1" aria-label="पान क्रमांक">
+      / <span id="page-count">0</span>
+    </label>
+    <button id="next-page" type="button" aria-label="पुढील पान">›</button>
+    <button id="zoom-out" type="button" aria-label="लहान करा">−</button>
+    <span id="zoom-label" aria-live="polite">Fit</span>
+    <button id="zoom-in" type="button" aria-label="मोठे करा">+</button>
+    <button id="zoom-fit" type="button">Fit</button>
+    <button id="close-doc" type="button">बंद करा</button>
+  </div>
+  <div class="panes">
+    <nav id="thumbnails" aria-label="पानांची छोटी चित्रे"></nav>
+    <section id="preview" aria-label="दस्तऐवज पूर्वावलोकन" tabindex="0">
+      <canvas id="page-canvas" hidden></canvas>
+      <img id="page-image" alt="आयात केलेली प्रतिमा" hidden>
+    </section>
+    <aside id="ocr-panel" aria-label="OCR मजकूर">
+      <h2>OCR मजकूर</h2>
+      <p class="empty">अजून मजकूर नाही. OCR engine Phase 3 मध्ये येईल — तोपर्यंत कोणताही बनावट निकाल दाखवला जाणार नाही.</p>
+      <button id="ocr-btn" type="button" disabled title="Phase 3 मध्ये उपलब्ध">OCR चालवा (Phase 3)</button>
+    </aside>
+  </div>
 </main>
+<input id="file-input" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+<footer>
+  <p>Phase 2 — UI, आयात व पूर्वावलोकन. OCR Phase 3 मध्ये. कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+</footer>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

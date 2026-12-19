@@ -1,12 +1,16 @@
 # Phase Status
 
 - Phase 0 ✅ audit · Phase 0.1 ✅ baseline मंजूर (2026-12-19)
-- Phase 1: foundation main वर push (merge-migration), backup branches exact
-  SHA वर जपले, vendor/datasets अबाधित, live site बदललेली नाही
-  (`ef2bb65`). उरलेले 15 obsolete legacy files main वर तसेच ठेवले
-  (मालक निर्णय 2026-12-19) — production build allowlist
-  (`index.html`, `src/`, `vendor/`) मुळे ते build मध्ये येत नाहीत;
-  build स्वतः leak तपासून fail होतो, unit test नेही पडताळले.
-- CI: `.github/workflows/ci.yml` प्रत्येक push वर; deploy फक्त manual
-  `workflow_dispatch` + DEPLOY confirmation. अपूर्ण app प्रकाशित नाही.
-- पुढील: CI green पडताळणी → Phase 2 (premium UI, import, preview).
+- Phase 1 ✅ पूर्ण verified (2026-12-19): foundation `main` वर, backup
+  branches exact SHA वर, CI green (run 50499005674), live site
+  बदललेली नाही (`ef2bb65`). 15 obsolete legacy files main वर तसेच
+  (मालक निर्णय) — production build allowlist मुळे build मध्ये येत नाहीत.
+- Phase 2 ✅ UI/import/preview (2026-12-19): premium responsive UI,
+  light/dark, drag-drop + picker आयात (PDF/प्रतिमा, प्रकार/आकार तपासणी),
+  PDF.js पूर्वावलोकन, lazy thumbnails, zoom/fit, पान navigation,
+  OCR मजकूर shell (engine Phase 3, बनावट निकाल नाही).
+  स्थानिक: lint OK, 16/16 unit tests, integrity/fixtures/build OK;
+  headless Chromium smoke: प्रतिमा + 251-पानी PDF आयात, navigation, zoom.
+  iPad Safari प्रत्यक्ष चाचणी अपडताळलेली.
+- पुढील: Phase 3 (स्थानिक OCR engine) — आधी Rohan कडून खऱ्या मराठी
+  पुस्तकांचे scan + संदर्भ मजकूर आवश्यक.

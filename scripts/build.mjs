@@ -12,7 +12,7 @@ for (const p of BUILD_INPUTS) {
   if (!existsSync(p)) { console.error('missing build input', p); process.exit(1); }
   cpSync(p, `dist/${p}`, { recursive: true });
 }
-writeFileSync('dist/release.txt', 'phase1-foundation-not-for-publication\n');
+writeFileSync('dist/release.txt', 'phase2-ui-preview-not-for-publication\n');
 
 function walk(dir, prefix = '') {
   const out = [];
