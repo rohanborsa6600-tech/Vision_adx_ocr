@@ -16,6 +16,11 @@ function validBbox(b) {
     && b.x1 > b.x0 && b.y1 > b.y0;
 }
 
+export function extractWords(data) {
+  return (Array.isArray(data?.words) ? data.words : [])
+    .map(cleanWord).filter(Boolean);
+}
+
 function cleanWord(w) {
   const text = String(w?.text ?? '').trim();
   if (!text) return null;
@@ -53,8 +58,7 @@ export function readingOrder(lines) {
  */
 export function normalizeOcrResult(data, meta = {}) {
   const rawText = typeof data?.text === 'string' ? data.text : '';
-  const words = (Array.isArray(data?.words) ? data.words : [])
-    .map(cleanWord).filter(Boolean);
+  const words = extractWords(data);
 
   // Lines: prefer engine lines; fall back to grouping words; fall back
   // to the plain text (bbox-less text is preserved as unboxed lines).
@@ -106,6 +110,8 @@ export function normalizeOcrResult(data, meta = {}) {
     psm: meta.psm ?? null,
     skewDeg: meta.skewDeg ?? 0,
     ms: meta.ms ?? null,
+    replacements: meta.replacements ?? [],
+    passes: meta.passes ?? [],
   };
   return assertHonestResult(result);
 }

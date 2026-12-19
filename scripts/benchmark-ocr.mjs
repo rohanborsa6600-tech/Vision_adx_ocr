@@ -1,15 +1,27 @@
-// Headless OCR benchmark + UI smoke test (Phase 3). Not part of CI
+// Headless OCR benchmark + UI smoke test (Phase 4). Not part of CI
 // (heavy WASM OCR); run locally with a Chromium binary:
 //   CHROME_BIN=/path/to/chrome-headless-shell bun scripts/benchmark-ocr.mjs
 //   CHROME_BIN=... bun scripts/benchmark-ocr.mjs --smoke
 // Serves this repo on localhost only, drives the real app modules in
-// headless Chromium over CDP, and prints CER/WER per configuration
-// using the Phase 0.1 normalization (NFC + whitespace collapse).
-// No network beyond localhost; documents never leave the machine.
+// headless Chromium over CDP, and prints CER/WER using the Phase 0.1
+// normalization (NFC + whitespace collapse). No network beyond
+// localhost; documents never leave the machine.
+//
+// Dev/holdout split (Phase 4, documented in BENCHMARKS.md): tuning
+// used dev only; holdout is reported untouched. Full corpus and
+// validation are also reported for Phase 3 regression comparison.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { extname, join, normalize } from 'node:path';
+
+export const SPLIT = {
+  dev: ['clean', 'blur', 'letters0', 'letters32', 'sparse', 'shree0708', 'blank',
+    'river', 'marks', 'vowels', 'single', 'velanti', 'market', 'train',
+    'old_ovi', 'smoke', 'lan54'],
+  holdout: ['skew', 'faint', 'letters16',
+    'rain', 'reph', 'anusvara', 'library', 'clinic', 'old_dasbodh', 'mill', 'lan70'],
+};
 
 const CHROME = process.env.CHROME_BIN;
 if (!CHROME) {
@@ -17,12 +29,12 @@ if (!CHROME) {
   process.exit(2);
 }
 const smoke = process.argv.includes('--smoke');
-const quick = process.argv.includes('--quick');
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
   '.pdf': 'application/pdf', '.gz': 'application/gzip',
   '.woff2': 'font/woff2', '.txt': 'text/plain', '.md': 'text/plain',
+  '.b64': 'text/plain',
 };
 const server = createServer(async (req, res) => {
   try {
@@ -83,7 +95,8 @@ await send('Runtime.enable');
 await send('Page.navigate', { url: origin + '/index.html' });
 await new Promise((r) => setTimeout(r, 1000));
 
-const BENCH_EXPR = `(async () => { const QUICK = ${quick};
+const BENCH_EXPR = `(async () => {
+  const SPLIT = ${JSON.stringify(SPLIT)};
   const { TesseractOcrEngine, grayToCanvas } = await import('/src/ocr/engine.js');
   const { toGrayscale } = await import('/src/ocr/preprocess.js');
   const { cerWer, aggregateMetrics } = await import('/src/ocr/metrics.js');
@@ -104,53 +117,69 @@ const BENCH_EXPR = `(async () => { const QUICK = ${quick};
   const corpus = await (await fetch('/tests/corpus/cases.json')).json();
   const validation = await (await fetch('/tests/validation/cases.json')).json();
   const engine = new TesseractOcrEngine();
-  const configs = [
-    { name: 'raw', mode: 'raw', psm: 'auto', langs: ['mar'] },
-    { name: 'contrast', mode: 'contrast', psm: 'auto', langs: ['mar'] },
-    { name: 'otsu', mode: 'otsu', psm: 'auto', langs: ['mar'] },
-    { name: 'adaptive', mode: 'adaptive', psm: 'auto', langs: ['mar'] },
-    { name: 'deskew-contrast', mode: 'deskew-contrast', psm: 'auto', langs: ['mar'] },
-    { name: 'auto', mode: 'auto', psm: 'auto', langs: ['mar'] },
-    { name: 'raw-psm6', mode: 'raw', psm: '6', langs: ['mar'] },
-    { name: 'raw-psm11', mode: 'raw', psm: '11', langs: ['mar'] },
-    { name: 'auto-mar+eng', mode: 'auto', psm: 'auto', langs: ['mar', 'eng'] },
-    { name: 'auto-mar+hin+eng', mode: 'auto', psm: 'auto', langs: ['mar', 'hin', 'eng'] },
-  ];
-  const runConfigs = QUICK ? configs.filter((c) => c.name === 'auto') : configs;
   const grays = {};
   for (const c of corpus) grays[c.name] = await loadGray('/tests/corpus/' + c.name + '.png');
-  const results = [];
-  for (const cfg of runConfigs) {
-    await engine.init(cfg.langs);
+  for (const c of validation) grays[c.name] = await loadGray('/tests/validation/' + c.name + '.png');
+  const splitOf = (name) => SPLIT.dev.includes(name) ? 'dev'
+    : SPLIT.holdout.includes(name) ? 'holdout' : 'unknown';
+  async function runSet(setName, cases, langs, multipass) {
+    await engine.init(langs);
     const perCase = [];
     const t0 = performance.now();
-    for (const c of corpus) {
-      const g = grays[c.name];
-      const r = await engine.recognizeGray({ ...g, page: 1, mode: cfg.mode,
-        psm: cfg.psm, dpi: 300, canvasFactory: grayToCanvas });
-      const m = cerWer(c.text, r.text);
-      perCase.push({ name: c.name, ...m, ms: r.ms, confidence: r.confidence,
-        mode: r.mode, psm: r.psm, skewDeg: r.skewDeg, text: r.text });
+    for (const c of cases) {
+      const r = await engine.recognizeGray({ ...grays[c.name], page: 1,
+        mode: 'auto', psm: 'auto', dpi: 300, multipass,
+        canvasFactory: grayToCanvas });
+      perCase.push({ name: c.name, group: c.group || null, split: splitOf(c.name),
+        ...cerWer(c.text, r.text), ms: r.ms, confidence: r.confidence,
+        mode: r.mode, psm: r.psm, text: r.text,
+        replacements: r.replacements, passes: r.passes });
     }
-    results.push({ config: cfg.name, set: 'corpus', totalMs: Math.round(performance.now() - t0),
-      aggregate: aggregateMetrics(perCase), perCase });
-  }
-  // Validation set: raw vs auto only (chosen policy check).
-  const vGrays = {};
-  for (const c of validation) vGrays[c.name] = await loadGray('/tests/validation/' + c.name + '.png');
-  for (const cfg of configs.filter((c) => ['raw', 'auto'].includes(c.name) && (!QUICK || c.name === 'auto'))) {
-    await engine.init(cfg.langs);
-    const perCase = [];
-    const t0 = performance.now();
-    for (const c of validation) {
-      const r = await engine.recognizeGray({ ...vGrays[c.name], page: 1,
-        mode: cfg.mode, psm: cfg.psm, dpi: 300, canvasFactory: grayToCanvas });
-      perCase.push({ name: c.name, group: c.group, ...cerWer(c.text, r.text),
-        ms: r.ms, confidence: r.confidence, text: r.text });
-    }
-    results.push({ config: cfg.name, set: 'validation',
+    const agg = (list) => aggregateMetrics(list);
+    return { set: setName, langs, multipass,
       totalMs: Math.round(performance.now() - t0),
-      aggregate: aggregateMetrics(perCase), perCase });
+      aggregate: agg(perCase),
+      dev: agg(perCase.filter((p) => p.split === 'dev')),
+      holdout: agg(perCase.filter((p) => p.split === 'holdout')),
+      perCase };
+  }
+  const results = [];
+  results.push(await runSet('corpus', corpus, ['mar'], true));
+  results.push(await runSet('validation', validation, ['mar'], true));
+  results.push(await runSet('corpus', corpus, ['mar'], false));
+  results.push(await runSet('validation', validation, ['mar'], false));
+  // Sanskrit primary on the real scan-sa + historical samples.
+  const saCases = validation.filter((c) => ['lan54', 'lan70', 'old_ovi', 'old_dasbodh'].includes(c.name));
+  results.push(await runSet('sanskrit-scan', saCases, ['san'], false));
+  results.push(await runSet('sanskrit-scan', saCases, ['san', 'mar'], false));
+  // Synthetic Sanskrit shloka rendered with the vendor Noto font.
+  // Labelled synthetic: not a real scan, not a certification.
+  await document.fonts.load('56px "Noto Sans Devanagari"');
+  await document.fonts.ready;
+  const shloka = 'वक्रतुण्ड महाकाय सूर्यकोटि समप्रभ ।\\nनिर्विघ्नं कुरु मे देव सर्वकार्येषु सर्वदा ॥';
+  const c = document.createElement('canvas');
+  const ctx0 = c.getContext('2d');
+  const font = '56px "Noto Sans Devanagari", sans-serif';
+  ctx0.font = font;
+  const lines = shloka.split('\\n');
+  c.width = Math.ceil(Math.max(...lines.map((l) => ctx0.measureText(l).width))) + 80;
+  c.height = 95 * lines.length + 60;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#000'; ctx.font = font; ctx.textBaseline = 'middle';
+  lines.forEach((l, i) => ctx.fillText(l, 40, 30 + 95 * i + 47));
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  const synthGray = { gray: toGrayscale(img.data, c.width, c.height),
+    width: c.width, height: c.height };
+  for (const langs of [['san'], ['mar'], ['san', 'mar']]) {
+    await engine.init(langs);
+    const r = await engine.recognizeGray({ ...synthGray, page: 1,
+      mode: 'auto', psm: 'auto', dpi: 300, multipass: false,
+      canvasFactory: grayToCanvas });
+    results.push({ set: 'sanskrit-synthetic', langs, multipass: false,
+      totalMs: r.ms, aggregate: cerWer(shloka, r.text),
+      perCase: [{ name: 'synthetic-shloka', split: 'synthetic',
+        ...cerWer(shloka, r.text), ms: r.ms, confidence: r.confidence, text: r.text }] });
   }
   await engine.terminate();
   return results;
@@ -168,7 +197,6 @@ const SMOKE_EXPR = `(async () => {
   };
   const app = await waitFor(() => globalThis.__visionAdxOcr, 'app boot');
   const out = {};
-  // 1) Image import + OCR current page through the real UI.
   const imgBlob = await (await fetch('/tests/corpus/clean.png')).blob();
   await app.viewer.openFile(new File([imgBlob], 'clean.png', { type: 'image/png' }));
   out.imageImported = app.viewer.state.hasDocument;
@@ -177,8 +205,7 @@ const SMOKE_EXPR = `(async () => {
   out.imageText = document.getElementById('ocr-text').value;
   out.imageMeta = document.getElementById('ocr-meta').textContent;
   out.lowConfSpans = document.querySelectorAll('#ocr-highlight .low-conf').length;
-  out.sanskritDisabled = document.querySelector('input[value="san"]').disabled;
-  // 2) Blank page: empty text, confidence must not be 100.
+  out.sanskritEnabled = !document.querySelector('input[value="san"]').disabled;
   const blankBlob = await (await fetch('/tests/corpus/blank.png')).blob();
   await app.viewer.openFile(new File([blankBlob], 'blank.png', { type: 'image/png' }));
   document.getElementById('ocr-btn').click();
@@ -186,7 +213,6 @@ const SMOKE_EXPR = `(async () => {
     'blank OCR');
   out.blankText = document.getElementById('ocr-text').value;
   out.blankMeta = document.getElementById('ocr-meta').textContent;
-  // 3) PDF import + OCR first page through the real UI.
   const pdfBlob = await (await fetch('/tests/corpus/stress-251.pdf')).blob();
   await app.viewer.openFile(new File([pdfBlob], 'stress-251.pdf',
     { type: 'application/pdf' }));
@@ -212,13 +238,18 @@ if (exceptionDetails) {
 } else if (smoke) {
   console.log(JSON.stringify(result.value, null, 1));
 } else {
+  const fmt = (a) => a && a.refChars
+    ? `CER ${(a.cer * 100).toFixed(2)}% (${a.charEdits}/${a.refChars}) WER ${(a.wer * 100).toFixed(2)}% (${a.wordEdits}/${a.refWords})`
+    : 'n/a';
   for (const r of result.value) {
-    const a = r.aggregate;
-    console.log(
-      `${r.set}\t${r.config}\tCER ${(a.cer * 100).toFixed(2)}% (${a.charEdits}/${a.refChars})`
-      + `\tWER ${(a.wer * 100).toFixed(2)}% (${a.wordEdits}/${a.refWords})`
-      + `\t${(r.totalMs / 1000).toFixed(1)}s`,
-    );
+    console.log(`${r.set}\t${r.langs.join('+')}\tmultipass=${r.multipass}\t${fmt(r.aggregate)}`
+      + (r.dev ? `\tdev ${fmt(r.dev)}\tholdout ${fmt(r.holdout)}` : '')
+      + `\t${(r.totalMs / 1000).toFixed(1)}s`);
+    for (const p of r.perCase) {
+      console.log(`  ${p.name}\t${p.split}\t${p.charEdits}/${p.refChars}\t${p.wordEdits}/${p.refWords}`
+        + `\t${p.ms}ms\tconf=${p.confidence === null ? 'null' : p.confidence.toFixed(1)}`
+        + (p.replacements?.length ? `\treplaced=${p.replacements.length}` : ''));
+    }
   }
   console.log(JSON.stringify(result.value));
 }

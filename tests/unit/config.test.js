@@ -10,6 +10,8 @@ test('architecture is strictly local with no document transfer/persistence', () 
 test('Marathi is default; Sanskrit is optional on-demand only', () => {
   assert.equal(languageByCode('mar').default, true);
   assert.equal(languageByCode('san').onDemand, true);
+  assert.equal(languageByCode('san').available, true);
+  assert.equal(languageByCode('san').asset, 'vendor/ocr/san.traineddata.gz.b64.1-4');
   assert.equal(languageByCode('san').default, false);
   assert.equal(languageByCode('hin').label, 'हिन्दी');
   assert.equal(languageByCode('xyz'), null);

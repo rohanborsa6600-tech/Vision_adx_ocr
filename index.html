@@ -59,9 +59,9 @@
         <label><input type="checkbox" name="ocr-lang" value="mar" checked> मराठी</label>
         <label><input type="checkbox" name="ocr-lang" value="hin"> हिन्दी</label>
         <label><input type="checkbox" name="ocr-lang" value="eng"> English</label>
-        <span class="lang-hint">मिश्र English मजकुरासाठी English निवडा.</span>
-        <label class="lang-unavailable"><input type="checkbox" name="ocr-lang" value="san" disabled>
-          संस्कृत (model अजून उपलब्ध नाही)</label>
+        <span class="lang-hint">मिश्र English मजकुरासाठी English निवडा. संशयित शब्दांची दुसरी तपासणी आपोआप होते.</span>
+        <label><input type="checkbox" name="ocr-lang" value="san">
+          संस्कृत (स्थानिक model, गरजेनुसार load)</label>
       </fieldset>
       <div class="ocr-options">
         <label>पूर्वप्रक्रिया
@@ -107,7 +107,7 @@
 </main>
 <input id="file-input" type="file" accept="application/pdf,image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
 <footer>
-  <p>Phase 3 — स्थानिक OCR (मराठी/हिन्दी/English). संस्कृत model अजून उपलब्ध नाही. कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
+  <p>Phase 4 — स्थानिक OCR (मराठी/हिन्दी/English/संस्कृत). कोणताही दस्तऐवज बाहेर पाठवला जात नाही.</p>
 </footer>
 <script type="module" src="src/main.js"></script>
 </body>

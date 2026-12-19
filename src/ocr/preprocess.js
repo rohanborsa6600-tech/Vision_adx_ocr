@@ -322,3 +322,31 @@ export function choosePsm(stats, requested = 'auto') {
   if (stats.inkRatio < 0.004) return '6';
   return '3';
 }
+
+/** Bilinear upscale of a grayscale buffer (Phase 4 table candidate:
+ *  small table digits measured far better at 2x; whole-page upscale
+ *  hurts prose/grid, so this is used selectively only). */
+export function upscaleGray(gray, width, height, scale = 2) {
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const out = new Uint8ClampedArray(w * h);
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(height - 1, y / scale);
+    const y0 = Math.floor(sy);
+    const y1 = Math.min(height - 1, y0 + 1);
+    const fy = sy - y0;
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(width - 1, x / scale);
+      const x0 = Math.floor(sx);
+      const x1 = Math.min(width - 1, x0 + 1);
+      const fx = sx - x0;
+      const i = y0 * width + x0;
+      out[y * w + x] = Math.round(
+        gray[i] * (1 - fx) * (1 - fy) + gray[i + (x1 - x0)] * fx * (1 - fy)
+        + gray[i + (y1 - y0) * width] * (1 - fx) * fy
+        + gray[i + (y1 - y0) * width + (x1 - x0)] * fx * fy,
+      );
+    }
+  }
+  return { gray: out, width: w, height: h };
+}

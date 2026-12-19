@@ -1,4 +1,4 @@
-9c726134ed6c9622ed5653769f9a893be2c8bb6db0fd6d71f522523d4b2c8a0d  vendor/README.md
+b792951f6580667287e0b6fa4c917f1476d8aba76ccee30c329dad7521a25157  vendor/README.md
 79c44862256af9a67fc23df7c45ae289e730c7f6d4f8fb8ef593bd3c314b6d6d  vendor/font/font-LICENSE
 6c354352c14e6c5507f8c0fc8985134407d09f12c1577f5706ca58e62fb4cd2f  vendor/font/font-noto-sans-devanagari-devanagari-wght-normal.woff2
 9982931f6e9edbe1d1e1bec7b98b713dd386c7c8a0eaee2f8eaad1c9429f30ec  vendor/font/font-noto-sans-devanagari-latin-wght-normal.woff2
@@ -8,6 +8,10 @@ b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1  vendor/ocr/LIC
 45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91  vendor/ocr/eng.traineddata.gz
 f3b6a0d320df38d886178cdd727b90dbf9df3db053adb32bd9cf73f0463cda07  vendor/ocr/hin.traineddata.gz
 e4c20d649ab646e1d46da35f45d357eea25b7f28af4b0a7af3e205abaf6be788  vendor/ocr/mar.traineddata.gz
+2f3d6404bdd7710961cbb7203e2bd4ab5ca22ac8df8044fa425ffbd599b59f29  vendor/ocr/san.traineddata.gz.b64.1
+168051fd6d5b6b7650f9687dfb178bead2400cc21b0c592cc086bd16c56c5815  vendor/ocr/san.traineddata.gz.b64.2
+997e571c6ab27c2cf3b427314bc2f6786e5c830f4b6c8d059c50b3018bd62e6a  vendor/ocr/san.traineddata.gz.b64.3
+3fbedfbbe7c7c018d181a443549871a108bb95032a95abcb9cadb18ca110da36  vendor/ocr/san.traineddata.gz.b64.4
 8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa  vendor/ocr/tesseract-core-lstm.wasm.js
 ce20eda9533cbed1e6c2b4276fbae1e0adc61b6754b5513084be601787b457cf  vendor/ocr/tesseract-core-simd-lstm.wasm.js
 a8e29918d098b2b06e1012bdaeffb4aec0445c5d5654709023e0bd1f442a80e8  vendor/ocr/tesseract.min.js

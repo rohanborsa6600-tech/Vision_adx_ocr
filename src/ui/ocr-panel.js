@@ -84,6 +84,9 @@ export function initOcrPanel({ viewer }) {
         + ` · कमी आत्मविश्वास (<${LOW_CONFIDENCE}%): ${result.lowConfidenceWords.length}`
         + ` · पद्धत: ${result.mode || '—'} · PSM ${result.psm || '—'}`
         + (result.skewDeg ? ` · तिरकसपणा ${result.skewDeg}° दुरुस्त` : '')
+        + (result.replacements?.length
+          ? ` · दुसरी तपासणी: ${result.replacements.length} शब्द बदलले (${result.replacements.map((r) => r.from + '→' + r.to).join(', ')})`
+          : '')
         + ` · ${(result.ms / 1000).toFixed(1)}s`
         + (issues ? ` · Unicode तपासणी: ${issues} समस्या (मजकूर बदललेला नाही)` : ' · Unicode ठीक');
       renderHighlight(result);

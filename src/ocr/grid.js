@@ -70,13 +70,13 @@ export function analyzeGrid(gray, width, height) {
 
 /**
  * Rebuild the page with widened gutters between cells and rows.
- * Gap scales with row height (measured optimum ~2.2x row height with
- * PSM 6; larger gaps plateau, PSM 3 collapses on expanded pages).
+ * Gap scales with row height (Phase 3: 2.2x; Phase 4 measured 3.2x
+ * better on dev grid pages, 4.5x plateau; PSM 3 collapses here).
  * Returns {gray, width, height, analysis} or null when not a grid.
  */
 export function expandGrid(gray, width, height, analysis = analyzeGrid(gray, width, height)) {
   if (!analysis.isGrid) return null;
-  const gap = Math.max(24, Math.round(analysis.medianRowHeight * 2.2));
+  const gap = Math.max(24, Math.round(analysis.medianRowHeight * 3.2));
   const rowGap = Math.max(20, Math.round(analysis.medianRowHeight * 0.8));
   const newWidth = Math.max(...analysis.rows.map(
     (r) => r.cols.reduce((s, [a, b]) => s + (b - a), 0) + gap * (r.cols.length + 1),

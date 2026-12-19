@@ -74,11 +74,11 @@ test('CER/WER baseline normalization: NFC + whitespace collapse', () => {
   assert.equal(agg.cer, 0.25);
 });
 
-test('languages: mar/hin/eng ok, Sanskrit honestly unavailable, no CDN', () => {
+test('languages: mar/hin/eng/san ok (Phase 4 self-hosted san), no CDN', () => {
   assert.deepEqual(validateLanguages(['mar', 'eng', 'mar']), ['mar', 'eng']);
   assert.deepEqual(validateLanguages(['hin']), ['hin']);
-  assert.throws(() => validateLanguages(['san']), /san\.traineddata\.gz/);
-  assert.throws(() => validateLanguages(['mar', 'san']), /उपलब्ध नाही/);
+  assert.deepEqual(validateLanguages(['san']), ['san']);
+  assert.deepEqual(validateLanguages(['san', 'mar']), ['san', 'mar']);
   assert.throws(() => validateLanguages([]), /किमान एक/);
   assert.throws(() => validateLanguages(['xyz']), /अज्ञात/);
 });

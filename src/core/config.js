@@ -1,8 +1,8 @@
 // Central, immutable application configuration (Phase 1 foundation).
 export const APP_CONFIG = Object.freeze({
   name: 'VISION ADX OCR',
-  version: '0.3.0',
-  phase: 3,
+  version: '0.4.0',
+  phase: 4,
   // Strictly local architecture: documents never leave the device.
   processing: 'local-only',
   externalDocumentTransfer: false,
@@ -12,14 +12,13 @@ export const APP_CONFIG = Object.freeze({
     Object.freeze({ code: 'mar', label: 'मराठी', default: true, onDemand: false, available: true }),
     Object.freeze({ code: 'hin', label: 'हिन्दी', default: false, onDemand: false, available: true }),
     Object.freeze({ code: 'eng', label: 'English', default: false, onDemand: false, available: true }),
-    // Sanskrit: san.traineddata is NOT in vendor/ (Phase 3, verified).
-    // It must be self-hosted at vendor/ocr/san.traineddata.gz (same-origin,
-    // SHA-256 pinned in vendor/SHA256SUMS) before this can be enabled.
-    // No CDN fallback, ever. Until then Sanskrit OCR does not work and
-    // the UI says so; mar/hin/eng are the available languages.
+    // Sanskrit (Phase 4): official tessdata_fast san.traineddata,
+    // self-hosted as vendor/ocr/san.traineddata.gz.b64.1-4 (base64 text parts;
+    // source/licence/SHA-256 in vendor/README.md + vendor/SHA256SUMS).
+    // Loaded on demand inside the worker wrapper; no CDN, ever.
     Object.freeze({
       code: 'san', label: 'संस्कृत', default: false, onDemand: true,
-      available: false, asset: 'vendor/ocr/san.traineddata.gz',
+      available: true, asset: 'vendor/ocr/san.traineddata.gz.b64.1-4',
     }),
   ]),
   limits: Object.freeze({

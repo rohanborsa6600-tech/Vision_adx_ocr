@@ -6,6 +6,8 @@ const required = [
   'tests/validation/SHA256SUMS', 'tests/phase3-accuracy.csv',
   'tests/phase3-performance.csv', 'tests/stabilization-results.csv',
   'docs/legacy/PHASE3-MR.md', 'vendor/SHA256SUMS', 'vendor/README.md',
+  'vendor/ocr/san.traineddata.gz.b64.1', 'vendor/ocr/san.traineddata.gz.b64.4',
+  'tests/phase4-accuracy.csv',
 ];
 let bad = 0;
 for (const p of required) {
