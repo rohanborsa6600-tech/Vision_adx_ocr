@@ -1,0 +1,38 @@
+name: Deploy to GitHub Pages (manual approval only)
+# NEVER auto-deploy. Run manually from Actions tab after explicit approval.
+# For a required-reviewer gate: Settings -> Environments -> github-pages ->
+# Required reviewers. That setting cannot be created from this file.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type DEPLOY to confirm publishing this build'
+        required: true
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: vision-adx-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm run lint && npm test && npm run verify:integrity && npm run verify:fixtures && npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
